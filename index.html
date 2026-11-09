@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A5C45">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Root-Zone Water">
+<title>Root-Zone Water — Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body { background: #DDE5E2; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #13261F; }
+  button, input { font-family: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #F5B83D; outline-offset: 2px; }
+  .stage { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .phone { width: 390px; height: 844px; border-radius: 40px; overflow: hidden; position: relative; background: #F3F6F5;
+           box-shadow: 0 30px 80px rgba(10, 40, 30, 0.25), 0 0 0 10px #1C2522; display: flex; flex-direction: column; }
+  .side { max-width: 300px; margin-left: 56px; color: #13261F; }
+  .side h1 { font-size: 26px; margin: 0 0 12px; letter-spacing: -0.4px; }
+  .side p { font-size: 15px; line-height: 1.55; color: #4B5E57; margin: 0 0 10px; }
+  .side ol { padding-left: 20px; font-size: 15px; line-height: 1.6; color: #4B5E57; }
+  .scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
+  .demo-tag { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 20; background: rgba(19, 38, 31, 0.82);
+              color: #FFFFFF; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; padding: 4px 10px; border-radius: 10px; pointer-events: none; }
+  .phone.feature { width: 340px; height: 720px; border-radius: 48px; background: #26302C; box-shadow: 0 30px 80px rgba(10, 40, 30, 0.3); }
+  .side .modes { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
+  .side .modes button { text-align: left; padding: 12px 14px; border-radius: 12px; border: 1.5px solid #B9CBC4; background: #FFFFFF; font-size: 14px; font-weight: 700; color: #13261F; }
+  .side .modes button[aria-current="true"] { border-color: #0A5C45; background: #E3F1EB; color: #0A5C45; }
+  .key { height: clamp(38px, 5.6dvh, 44px); flex-shrink: 0; border-radius: 12px; border: 0; background: #3B4743; color: #FFFFFF; font-size: 18px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
+  .key small { font-size: 9px; font-weight: 500; color: #B9C6C1; margin-top: 2px; letter-spacing: 1px; }
+  .key:active { background: #55635E; }
+  @media (max-width: 760px) {
+    .phone.feature { width: 100vw; height: 100dvh; border-radius: 0; }
+    body { background: #F3F6F5; }
+    .stage { padding: 0; min-height: 100dvh; }
+    .phone { width: 100vw; height: 100dvh; border-radius: 0; box-shadow: none; }
+    .side { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <main class="phone" id="app" aria-live="polite"></main>
+  <aside class="side" id="side"></aside>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var C = { green: '#0A5C45', muted: '#4B5E57', ink: '#13261F' };
+  var RED = { bg: '#FDE8E6', fg: '#A11B12' }, AMBER = { bg: '#FFF1D6', fg: '#7A4600' },
+      OK = { bg: '#DDF2E5', fg: '#0A6136' }, BLUE = { bg: '#E3EEF9', fg: '#154A85' };
+
+  var qs = new URLSearchParams(location.search);
+  var start = qs.get('screen'), startMode = qs.get('mode');
+  var state = { mode: startMode || (start ? 'farmer' : 'choose'), screen: start || 'login', phone: '772 123 456', lang: 'English', logged: false,
+                unit: 'jc', jc: 10, min: 40, day: 'Today', toast: '',
+                fp: { view: 'idle', buf: '', node: null, endText: '', unit: 'jc', unread: 1, extraSms: [] },
+                off: { screen: 'ohome', gps: false, err: '', extra: [], ptype: 'Feature phone', crop: 'Tomatoes', depth: '0–15 cm' } };
+  var sideEl = document.getElementById('side');
+  var toastTimer = null;
+  var app = document.getElementById('app');
+
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function set(patch) { for (var k in patch) state[k] = patch[k]; render(); }
+
+  // ---------- icons ----------
+  function icon(name, color, size) {
+    size = size || 24;
+    var p = {
+      drop: '<path d="M12 3c3 4 6 7.2 6 10.5A6 6 0 0 1 6 13.5C6 10.2 9 7 12 3z"></path><path d="M12 21v-6"></path><path d="M12 17c-1.6-.4-3-1.6-3-3.5"></path>',
+      back: '<path d="M15 18l-6-6 6-6"></path>',
+      bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"></path>',
+      pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"></path><circle cx="12" cy="9.5" r="2.5"></circle>',
+      chev: '<path d="M6 9l6 6 6-6"></path>',
+      sun: '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>',
+      cal: '<rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M16 3v4M8 3v4M3 10h18"></path>',
+      dropPlus: '<path d="M12 3c3 4 6 7.2 6 10.5A6 6 0 0 1 6 13.5C6 10.2 9 7 12 3z"></path><path d="M12 11v5M9.5 13.5h5"></path>',
+      field: '<path d="M3 20h18"></path><path d="M7 20v-6M12 20V10M17 20v-8"></path><path d="M7 14c-2 0-3-1.5-3-3 2 0 3 1.3 3 3zM12 10c0-2 1.2-3.5 3-3.5 0 2-1.3 3.5-3 3.5zM17 12c-1.8 0-3-1.3-3-3 1.8 0 3 1.3 3 3z"></path>',
+      phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"></path>',
+      minus: '<path d="M5 12h14"></path>',
+      plus: '<path d="M12 5v14M5 12h14"></path>',
+      cloud: '<path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4 12a4 4 0 0 0 1 7.9"></path><path d="M12 13v8M9 18l3 3 3-3"></path>',
+      check: '<path d="M5 12l5 5L20 7"></path>',
+      home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path>',
+      user: '<circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path>',
+      phone2: '<rect x="6" y="2" width="12" height="20" rx="3"></rect><path d="M10.5 18h3"></path>',
+      keypad: '<rect x="6" y="2" width="12" height="20" rx="3"></rect><rect x="8.5" y="4.5" width="7" height="5" rx="1"></rect><path d="M9 13h.01M12 13h.01M15 13h.01M9 16h.01M12 16h.01M15 16h.01M9 19h.01M12 19h.01M15 19h.01"></path>',
+      clipboard: '<rect x="5" y="4" width="14" height="18" rx="2"></rect><path d="M9 4V3h6v1M9 11h6M9 15h4"></path>'
+    }[name];
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="' + color + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+  }
+
+  // ---------- shared bits ----------
+  var BTN_PRIMARY = 'height:56px;border:0;border-radius:14px;background:#0A5C45;color:#FFFFFF;font-size:17px;font-weight:700;';
+  var BTN_SECOND = 'height:52px;border:1.5px solid #B9CBC4;border-radius:14px;background:#FFFFFF;color:#13261F;font-size:16px;font-weight:600;';
+  function chip(text, c, size) { return '<span style="padding:6px 10px;border-radius:10px;background:' + c.bg + ';color:' + c.fg + ';font-size:' + (size || 12) + 'px;font-weight:800;white-space:nowrap">' + esc(text) + '</span>'; }
+  function pageTitle(t, sub) {
+    return '<div style="display:flex;flex-direction:column;gap:4px;padding:0 4px">' +
+      '<div style="font-size:26px;font-weight:800;letter-spacing:-0.4px">' + esc(t) + '</div>' +
+      (sub ? '<div style="font-size:14px;color:#4B5E57">' + esc(sub) + '</div>' : '') + '</div>';
+  }
+  function pill(name, selected, act) {
+    return '<button type="button" data-act="' + act + '" style="height:44px;padding:0 16px;border-radius:22px;border:1.5px solid ' +
+      (selected ? C.green : '#B9CBC4') + ';background:' + (selected ? '#E3F1EB' : '#FFFFFF') + ';color:' + (selected ? C.green : C.ink) +
+      ';font-size:14px;font-weight:700">' + esc(name) + '</button>';
+  }
+
+  // ---------- data derived from state ----------
+  function derive() {
+    var st = state, pct = st.logged ? 88 : 32;
+    var hero = st.logged
+      ? { chip: 'ENOUGH WATER', c: OK, title: 'Soil water is good', amount: 'Thursday', amountColor: OK.fg, sub: 'Next watering, if no rain comes', water: '#3B82C9' }
+      : { chip: 'WATER TODAY', c: RED, title: 'Your tomatoes need water today', amount: '10 jerrycans', amountColor: C.green, sub: 'per 10 m² bed, or run the pump for 40 min', water: '#E0A33A' };
+    hero.pct = pct; hero.waterH = Math.round(90 * pct / 100); hero.waterY = 112 - hero.waterH;
+
+    var plan = [
+      ['Today', 'Tue', 0, st.logged ? ['DONE', OK, 'Watered'] : ['WATER', RED, '10 jerrycans per bed']],
+      ['Wed', 'tomorrow', 1, ['ENOUGH', OK, 'No action']],
+      ['Thu', '', 0, st.logged ? ['WATER', RED, '10 jerrycans per bed'] : ['ENOUGH', OK, 'No action']],
+      ['Fri', '', 0, ['ENOUGH', OK, 'No action']],
+      ['Sat', '', 0, ['SOON', AMBER, 'Water by Sunday']],
+      ['Sun', '', 2, ['WATER', RED, '10 jerrycans per bed']],
+      ['Mon', '', 14, ['RAIN', BLUE, 'Rain will water it']]
+    ];
+    var activity = [
+      st.logged ? ['W', BLUE, 'You watered', 'Just now', st.unit === 'jc' ? st.jc + ' jc' : st.min + ' min'] : null,
+      ['R', BLUE, 'Rain recorded', 'Yesterday', '3 mm'],
+      ['W', BLUE, 'You watered', '3 days ago', '8 jc'],
+      ['S', { bg: '#E3F1EB', fg: C.green }, 'SMS advice sent', '3 days ago', 'Water today']
+    ].filter(Boolean).slice(0, 3);
+    var alerts = [
+      st.logged ? null : ['WATER TODAY', RED, 'Today 06:05', 'Okello: Tomatoes at Plot 2 need water today. Give 10 jerrycans per 10 m2 bed or run pump 40 min. Dial *XXX# to confirm.'],
+      ['DRY SPELL', AMBER, 'Today 06:05', 'DRY SPELL WARNING: little rain expected Thu to next Tue. Your tomatoes will need about 2 waterings. Dial *XXX#.'],
+      ['RAIN EXPECTED', BLUE, 'Last week', 'Okello: Rain of about 14 mm expected Monday. No need to water Plot 1 now. Dial *XXX# for details.'],
+      ['WATER SOON', AMBER, 'Last week', 'Okello: Maize at Plot 1 will need water by Friday. Plan 8 jerrycans per 10 m2 bed. Dial *XXX# for 7-day plan.']
+    ].filter(Boolean);
+    var fields = [
+      ['Plot 2', 'Tomatoes · Day 46', pct, st.logged ? ['ENOUGH', OK] : ['WATER TODAY', RED], st.logged ? 'next watering Thursday' : 'water today', st.logged ? '#3B82C9' : '#E0A33A'],
+      ['Plot 1', 'Maize · Day 30', 64, ['SOON', AMBER], 'water by Friday', '#3B82C9'],
+      ['Garden beds', 'Cabbage · Day 12', 81, ['ENOUGH', OK], 'no action this week', '#3B82C9']
+    ];
+    return { hero: hero, plan: plan, activity: activity, alerts: alerts, fields: fields };
+  }
+
+  // ---------- screens ----------
+  function login() {
+    var langs = ['English', 'Luganda', 'Runyankole'].map(function (n) { return pill(n, state.lang === n, 'lang:' + n); }).join('');
+    return '<div style="flex:1;display:flex;flex-direction:column;background:#0A5C45;overflow-y:auto">' +
+      '<div style="padding:64px 28px 36px;display:flex;flex-direction:column;gap:16px;color:#FFFFFF">' +
+        '<div style="width:64px;height:64px;border-radius:18px;background:#FFFFFF;display:flex;align-items:center;justify-content:center">' + icon('drop', C.green, 38) + '</div>' +
+        '<div style="font-size:30px;font-weight:800;letter-spacing:-0.5px;line-height:1.15">Root-Zone Water</div>' +
+        '<div style="font-size:17px;line-height:1.45;color:#D7EDE4">Know when to water your crops, and how much.</div>' +
+      '</div>' +
+      '<div style="flex:1;background:#FFFFFF;border-radius:28px 28px 0 0;padding:32px 24px 28px;display:flex;flex-direction:column;gap:18px">' +
+        '<div style="font-size:22px;font-weight:700">Sign in</div>' +
+        '<label for="phone" style="font-size:14px;font-weight:600;color:#4B5E57">Your phone number</label>' +
+        '<div style="display:flex;align-items:center;border:1.5px solid #B9CBC4;border-radius:14px;height:56px;overflow:hidden">' +
+          '<div style="padding:0 14px;height:100%;display:flex;align-items:center;background:#F3F6F5;font-weight:600;font-size:16px;border-right:1.5px solid #B9CBC4">+256</div>' +
+          '<input id="phone" type="tel" inputmode="tel" value="' + esc(state.phone) + '" style="flex:1;border:0;outline:none;font-size:18px;padding:0 14px;color:#13261F;min-width:0;background:transparent">' +
+        '</div>' +
+        '<div style="font-size:14px;line-height:1.5;color:#4B5E57">We send a one-time code by SMS. You only sign in once on this phone.</div>' +
+        '<button type="button" data-act="go:otp" style="' + BTN_PRIMARY + '">Continue</button>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' + langs + '</div>' +
+        '<div style="margin-top:auto;padding:14px 16px;border-radius:14px;background:#F3F6F5;font-size:14px;line-height:1.5;color:#4B5E57">No smartphone? You still get advice by SMS. Dial <strong style="color:#13261F">*XXX#</strong> on any phone.</div>' +
+      '</div></div>';
+  }
+
+  function otp() {
+    var boxes = ['4', '8', '2', '9', '1', '5'].map(function (d) {
+      return '<div style="flex:1;height:60px;border-radius:14px;border:1.5px solid #0A5C45;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700">' + d + '</div>';
+    }).join('');
+    return '<div style="flex:1;display:flex;flex-direction:column;background:#FFFFFF;padding:24px 24px 28px;gap:20px">' +
+      '<button type="button" data-act="go:login" aria-label="Back" style="width:44px;height:44px;border-radius:22px;border:0;background:#F3F6F5;display:flex;align-items:center;justify-content:center;margin-top:24px">' + icon('back', C.ink, 22) + '</button>' +
+      '<div style="font-size:26px;font-weight:800;letter-spacing:-0.4px">Enter the code</div>' +
+      '<div style="font-size:16px;line-height:1.5;color:#4B5E57">We sent a 6-digit code by SMS to <strong style="color:#13261F">+256 ' + esc(state.phone) + '</strong></div>' +
+      '<div style="display:flex;gap:10px">' + boxes + '</div>' +
+      '<div style="font-size:14px;color:#4B5E57">Didn’t get it? Resend in 0:42</div>' +
+      '<button type="button" data-act="go:home" style="margin-top:auto;' + BTN_PRIMARY + '">Verify and continue</button>' +
+    '</div>';
+  }
+
+  function bucket(h) {
+    return '<svg width="96" height="116" viewBox="0 0 100 120" role="img" aria-label="Soil water bucket ' + h.pct + ' percent full">' +
+      '<defs><clipPath id="bucketClip"><path d="M12 22 L88 22 L78 112 L22 112 Z"></path></clipPath></defs>' +
+      '<path d="M20 22 C20 6 80 6 80 22" fill="none" stroke="#7D918A" stroke-width="3"></path>' +
+      '<path d="M12 22 L88 22 L78 112 L22 112 Z" fill="#EEF3F1"></path>' +
+      '<rect x="0" y="' + h.waterY + '" width="100" height="' + h.waterH + '" fill="' + h.water + '" clip-path="url(#bucketClip)" style="transition:all .6s ease"></rect>' +
+      '<line x1="14" y1="62" x2="86" y2="62" stroke="#13261F" stroke-width="1.5" stroke-dasharray="4 4"></line>' +
+      '<path d="M12 22 L88 22 L78 112 L22 112 Z" fill="none" stroke="#4B5E57" stroke-width="3" stroke-linejoin="round"></path></svg>';
+  }
+
+  function tile(label, ic, bg, stroke, act) {
+    var inner = '<span style="width:44px;height:44px;border-radius:14px;background:' + bg + ';display:flex;align-items:center;justify-content:center">' + icon(ic, stroke, 22) + '</span>' + label;
+    var st = 'display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 4px;border:0;border-radius:16px;background:#FFFFFF;font-size:12px;font-weight:600;color:#13261F;text-decoration:none';
+    return act.indexOf('tel:') === 0 ? '<a href="' + act + '" style="' + st + '">' + inner + '</a>' : '<button type="button" data-act="' + act + '" style="' + st + '">' + inner + '</button>';
+  }
+
+  function home(d) {
+    var h = d.hero;
+    var acts = d.activity.map(function (a, i) {
+      return '<div style="display:flex;align-items:center;gap:12px;padding:12px 0;' + (i < d.activity.length - 1 ? 'border-bottom:1px solid #E6EDEA' : '') + '">' +
+        '<span style="width:40px;height:40px;border-radius:20px;background:' + a[1].bg + ';display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:' + a[1].fg + '">' + a[0] + '</span>' +
+        '<div style="flex:1;display:flex;flex-direction:column;gap:2px"><div style="font-size:15px;font-weight:600">' + esc(a[2]) + '</div><div style="font-size:13px;color:#4B5E57">' + esc(a[3]) + '</div></div>' +
+        '<div style="font-size:15px;font-weight:700">' + esc(a[4]) + '</div></div>';
+    }).join('');
+    return '<div class="scroll">' +
+      '<div style="background:#0A5C45;color:#FFFFFF;padding:44px 20px 84px;display:flex;flex-direction:column;gap:14px">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between">' +
+          '<div style="display:flex;flex-direction:column;gap:2px"><div style="font-size:15px;color:#CFE8DD">Good morning,</div><div style="font-size:24px;font-weight:800">Okello</div></div>' +
+          '<button type="button" data-act="go:alerts" aria-label="Alerts" style="width:48px;height:48px;border-radius:24px;border:0;background:#0E6E53;display:flex;align-items:center;justify-content:center;position:relative">' + icon('bell', '#FFFFFF') +
+            '<span style="position:absolute;top:10px;right:11px;width:10px;height:10px;border-radius:5px;background:#F5B83D;border:2px solid #0E6E53"></span></button>' +
+        '</div>' +
+        '<button type="button" data-act="go:fields" style="align-self:flex-start;display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;border-radius:22px;border:0;background:#0E6E53;color:#FFFFFF;font-size:14px;font-weight:600">' +
+          icon('pin', '#FFFFFF', 18) + 'Plot 2 · Tomatoes · Day 46' + icon('chev', '#FFFFFF', 16) + '</button>' +
+      '</div>' +
+      '<div style="margin:-64px 16px 0;background:#FFFFFF;border-radius:22px;padding:20px;box-shadow:0 6px 24px rgba(10,60,45,0.12);display:flex;flex-direction:column;gap:16px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center">' + chip(h.chip, h.c, 13) + '<span style="font-size:13px;color:#4B5E57">Updated 06:00 · offline ready</span></div>' +
+        '<div style="display:flex;gap:18px;align-items:center">' + bucket(h) +
+          '<div style="display:flex;flex-direction:column;gap:4px;flex:1">' +
+            '<div style="font-size:19px;font-weight:800;line-height:1.25">' + esc(h.title) + '</div>' +
+            '<div style="font-size:34px;font-weight:800;color:' + h.amountColor + ';letter-spacing:-0.8px;line-height:1.1">' + esc(h.amount) + '</div>' +
+            '<div style="font-size:14px;color:#4B5E57;line-height:1.4">' + esc(h.sub) + '</div></div></div>' +
+        (state.logged ? '' : '<div style="display:flex;gap:10px"><button type="button" data-act="go:log" style="flex:1;' + BTN_PRIMARY + 'height:52px;font-size:16px">I watered</button><button type="button" data-act="go:plan" style="flex:1;' + BTN_SECOND + '">See plan</button></div>') +
+        '<div style="font-size:12px;color:#4B5E57">Dashed line: water level at which your crop starts to suffer.</div>' +
+      '</div>' +
+      '<button type="button" data-act="go:plan" style="margin:16px 16px 0;text-align:left;display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:18px;border:1.5px solid #F2C877;background:#FFF6E3">' + icon('sun', '#8A5300', 26) +
+        '<div style="display:flex;flex-direction:column;gap:4px"><div style="font-size:15px;font-weight:800;color:#6B4000">Dry spell likely, Thu to next Tue</div>' +
+        '<div style="font-size:14px;color:#6B4000;line-height:1.4">Little rain expected for 6 days. Plan about 2 waterings. Tap for the 7-day plan.</div></div></button>' +
+      '<div style="padding:22px 16px 0;font-size:16px;font-weight:800">Quick actions</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:12px 16px 0">' +
+        tile('7-day plan', 'cal', '#E3F1EB', C.green, 'go:plan') + tile('Log water', 'dropPlus', '#E3EEF9', '#1D5FA8', 'go:log') +
+        tile('My fields', 'field', '#E3F1EB', C.green, 'go:fields') + tile('Call officer', 'phone', '#FDEDE4', '#A3410F', 'tel:+256000000000') +
+      '</div>' +
+      '<div style="padding:22px 16px 0;font-size:16px;font-weight:800">Recent activity</div>' +
+      '<div style="margin:12px 16px 20px;background:#FFFFFF;border-radius:18px;padding:4px 16px">' + acts + '</div>' +
+    '</div>';
+  }
+
+  function plan(d) {
+    var bars = d.plan.map(function (p, i) {
+      return '<div style="display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;height:100%">' +
+        '<div style="font-size:12px;font-weight:700;color:#1D5FA8">' + p[2] + '</div>' +
+        '<div style="width:100%;height:' + Math.max(4, p[2] * 5) + 'px;border-radius:6px 6px 2px 2px;background:#3B82C9"></div>' +
+        '<div style="font-size:12px;font-weight:700;color:' + (i === 0 ? C.green : C.muted) + '">' + p[0] + '</div></div>';
+    }).join('');
+    var rows = d.plan.map(function (p, i) {
+      return '<div style="display:flex;align-items:center;gap:12px;padding:14px 0;' + (i < d.plan.length - 1 ? 'border-bottom:1px solid #E6EDEA' : '') + '">' +
+        '<div style="width:52px;display:flex;flex-direction:column"><div style="font-size:15px;font-weight:800">' + p[0] + '</div><div style="font-size:12px;color:#4B5E57">' + p[1] + '</div></div>' +
+        chip(p[3][0], p[3][1]) + '<div style="flex:1;text-align:right;font-size:14px;font-weight:600">' + esc(p[3][2]) + '</div></div>';
+    }).join('');
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:16px">' + pageTitle('7-day plan', 'Plot 2 · Tomatoes · from today’s soil water and the rain forecast') +
+      '<div style="background:#FFFFFF;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:12px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline"><div style="font-size:15px;font-weight:800">Forecast rain</div><div style="font-size:13px;color:#4B5E57">mm per day</div></div>' +
+        '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:end;height:120px">' + bars + '</div></div>' +
+      '<div style="background:#FFFFFF;border-radius:20px;padding:4px 16px">' + rows + '</div>' +
+      '<div style="font-size:13px;line-height:1.5;color:#4B5E57;padding:0 4px">The plan updates every morning at 06:00 and whenever you log watering.</div></div>';
+  }
+
+  function logScreen() {
+    var jc = state.unit === 'jc', litres = state.jc * 20;
+    var note = jc ? litres + ' litres = ' + Math.round(litres / 10) + ' mm on your 10 m² bed' : 'About ' + state.min * 5 + ' litres at your pump’s flow rate';
+    var seg = function (on) { return 'height:44px;border:0;border-radius:10px;background:' + (on ? '#FFFFFF' : 'transparent') + ';box-shadow:' + (on ? '0 1px 4px rgba(0,0,0,0.12)' : 'none') + ';color:#13261F;font-size:15px;font-weight:700'; };
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:16px">' + pageTitle('Log watering', 'Plot 2 · Tomatoes · 10 m² bed') +
+      '<div style="background:#FFFFFF;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:18px">' +
+        '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:5px;background:#EEF3F1;border-radius:14px">' +
+          '<button type="button" data-act="unit:jc" aria-pressed="' + jc + '" style="' + seg(jc) + '">Jerrycans</button>' +
+          '<button type="button" data-act="unit:min" aria-pressed="' + !jc + '" style="' + seg(!jc) + '">Pump minutes</button></div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between">' +
+          '<button type="button" data-act="dec" aria-label="Less" style="width:64px;height:64px;border-radius:32px;border:1.5px solid #B9CBC4;background:#FFFFFF;display:flex;align-items:center;justify-content:center">' + icon('minus', C.ink, 26) + '</button>' +
+          '<div style="display:flex;flex-direction:column;align-items:center"><div style="font-size:56px;font-weight:800;letter-spacing:-1.5px;line-height:1">' + (jc ? state.jc : state.min) + '</div>' +
+          '<div style="font-size:15px;color:#4B5E57;font-weight:600">' + (jc ? 'jerrycans (20 L each)' : 'minutes of pumping') + '</div></div>' +
+          '<button type="button" data-act="inc" aria-label="More" style="width:64px;height:64px;border-radius:32px;border:0;background:#0A5C45;display:flex;align-items:center;justify-content:center">' + icon('plus', '#FFFFFF', 26) + '</button></div>' +
+        '<div style="padding:12px 14px;border-radius:12px;background:#E3EEF9;color:#154A85;font-size:14px;font-weight:600;text-align:center">' + note + '</div>' +
+        '<div style="display:flex;gap:8px">' + pill('Today', state.day === 'Today', 'day:Today') + pill('Yesterday', state.day === 'Yesterday', 'day:Yesterday') + '</div>' +
+      '</div>' +
+      '<button type="button" data-act="save" style="' + BTN_PRIMARY + '">Save</button>' +
+      '<div style="display:flex;gap:8px;align-items:center;justify-content:center;font-size:13px;color:#4B5E57;text-align:center">' + icon('cloud', C.muted, 16) + 'Works offline: saved on your phone, sent when you have signal.</div></div>';
+  }
+
+  function alertsScreen(d) {
+    var cards = d.alerts.map(function (m) {
+      return '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:8px;border:1.5px solid ' + (m[1] === RED ? '#F3B8B2' : '#E6EDEA') + '">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center">' + chip(m[0], m[1]) + '<span style="font-size:12px;color:#4B5E57">' + m[2] + '</span></div>' +
+        '<div style="font-size:15px;line-height:1.5">' + esc(m[3]) + '</div><div style="font-size:12px;color:#4B5E57">Sent by SMS and in the app</div></div>';
+    }).join('');
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('Alerts', 'The same messages are sent to you by SMS') + cards + '</div>';
+  }
+
+  function fieldsScreen(d) {
+    var cards = d.fields.map(function (f) {
+      return '<button type="button" data-act="go:home" style="text-align:left;background:#FFFFFF;border:0;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px;color:#13261F">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;width:100%"><div style="display:flex;flex-direction:column;gap:2px"><div style="font-size:17px;font-weight:800">' + f[0] + '</div><div style="font-size:13px;color:#4B5E57">' + f[1] + '</div></div>' + chip(f[3][0], f[3][1]) + '</div>' +
+        '<div style="width:100%;height:12px;border-radius:6px;background:#EEF3F1;overflow:hidden"><div style="width:' + f[2] + '%;height:100%;border-radius:6px;background:' + f[5] + ';transition:width .6s ease"></div></div>' +
+        '<div style="font-size:13px;color:#4B5E57">Soil water ' + f[2] + '% full · ' + f[4] + '</div></button>';
+    }).join('');
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('My fields', 'Soil water in each field this morning') + cards +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;align-items:center;gap:14px">' +
+        '<span style="width:48px;height:48px;border-radius:24px;background:#E3F1EB;display:flex;align-items:center;justify-content:center;font-weight:800;color:#0A5C45">GA</span>' +
+        '<div style="flex:1;display:flex;flex-direction:column;gap:2px"><div style="font-size:15px;font-weight:700">Grace Atim</div><div style="font-size:13px;color:#4B5E57">Your extension officer · adds new fields</div></div>' +
+        '<a href="tel:+256000000000" aria-label="Call Grace Atim" style="width:48px;height:48px;border-radius:24px;background:#0A5C45;display:flex;align-items:center;justify-content:center">' + icon('phone', '#FFFFFF', 22) + '</a></div></div>';
+  }
+
+  function more() {
+    var rows = [['Language', state.lang], ['SMS advice', 'On'], ['App lock', 'PIN and fingerprint'], ['Use without internet', 'Dial *XXX#'], ['Help', 'Call NARO'], ['About', 'Version 0.1 demo']];
+    var list = rows.map(function (s, i) {
+      return '<div style="display:flex;align-items:center;justify-content:space-between;min-height:56px;' + (i < rows.length - 1 ? 'border-bottom:1px solid #E6EDEA' : '') + '"><div style="font-size:15px;font-weight:600">' + s[0] + '</div><div style="font-size:14px;color:#4B5E57">' + esc(s[1]) + '</div></div>';
+    }).join('');
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px"><div style="font-size:26px;font-weight:800;letter-spacing:-0.4px;padding:0 4px">More</div>' +
+      '<div style="background:#0A5C45;color:#FFFFFF;border-radius:20px;padding:18px;display:flex;align-items:center;gap:14px">' +
+        '<span style="width:52px;height:52px;border-radius:26px;background:#FFFFFF;color:#0A5C45;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px">OK</span>' +
+        '<div style="display:flex;flex-direction:column;gap:2px"><div style="font-size:18px;font-weight:800">Okello</div><div style="font-size:14px;color:#CFE8DD">+256 ' + esc(state.phone) + ' · 3 fields</div></div></div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:4px 16px">' + list + '</div>' +
+      '<button type="button" data-act="restart" style="' + BTN_SECOND + '">Sign out (restart demo)</button></div>';
+  }
+
+  function nav() {
+    var item = function (key, label, ic) {
+      var col = state.screen === key ? C.green : '#5E716A';
+      return '<button type="button" data-act="go:' + key + '" ' + (state.screen === key ? 'aria-current="page" ' : '') +
+        'style="height:60px;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:700;color:' + col + '">' + icon(ic, col) + label + '</button>';
+    };
+    return '<nav aria-label="Main" style="height:calc(76px + env(safe-area-inset-bottom));flex-shrink:0;background:#FFFFFF;border-top:1px solid #DCE5E1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:start;padding:8px 6px env(safe-area-inset-bottom)">' +
+      item('home', 'Home', 'home') + item('plan', 'Plan', 'cal') +
+      '<button type="button" data-act="go:log" aria-label="Log watering" style="height:60px;border:0;background:none;display:flex;align-items:center;justify-content:center"><span style="width:56px;height:56px;border-radius:28px;background:#0A5C45;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(10,92,69,0.35)">' + icon('plus', '#FFFFFF', 28) + '</span></button>' +
+      item('alerts', 'Alerts', 'bell') + item('more', 'More', 'user') + '</nav>';
+  }
+
+  // =================== CHOOSER ===================
+  function chooser() {
+    var card = function (mode, title, sub, ic, bg, stroke) {
+      return '<button type="button" data-act="mode:' + mode + '" style="text-align:left;display:flex;gap:14px;align-items:center;padding:18px;border-radius:18px;border:1.5px solid #DCE5E1;background:#FFFFFF;color:#13261F">' +
+        '<span style="width:52px;height:52px;flex-shrink:0;border-radius:16px;background:' + bg + ';display:flex;align-items:center;justify-content:center">' + icon(ic, stroke, 26) + '</span>' +
+        '<span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:17px;font-weight:800">' + title + '</span><span style="font-size:14px;line-height:1.4;color:#4B5E57">' + sub + '</span></span></button>';
+    };
+    return '<div class="scroll" style="padding:56px 20px 24px;gap:14px;background:#F3F6F5">' +
+      '<div style="width:56px;height:56px;border-radius:16px;background:#0A5C45;display:flex;align-items:center;justify-content:center">' + icon('drop', '#FFFFFF', 32) + '</div>' +
+      '<div style="font-size:28px;font-weight:800;letter-spacing:-0.5px;line-height:1.2">Root-Zone Water demo</div>' +
+      '<div style="font-size:15px;line-height:1.5;color:#4B5E57;margin-bottom:6px">Choose who you want to be. All names and numbers are sample data. Tap the label at the top at any time to switch.</div>' +
+      card('farmer', 'Farmer with a smartphone', 'App with today’s advice, 7-day plan and watering log', 'phone2', '#E3F1EB', C.green) +
+      card('feature', 'Farmer with a basic phone', 'Advice by SMS and the *XXX# menu, no internet needed', 'keypad', '#E3EEF9', '#1D5FA8') +
+      card('officer', 'Extension officer', 'Register farmers, record soil samples, see who needs water', 'clipboard', '#FDEDE4', '#A3410F') +
+    '</div>';
+  }
+
+  // =================== FEATURE PHONE ===================
+  var FP_KEYS = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'], ['*', ''], ['0', '+'], ['#', '']];
+  function smsList() {
+    var list = state.fp.extraSms.slice().reverse();
+    list.push(state.logged ? 'NARO-WATER: Okello, soil water at Plot 2 is good. Next watering Thursday if no rain comes.'
+      : 'NARO-WATER: Okello: Tomatoes at Plot 2 need water today. Give 10 jerrycans per 10 m2 bed or run pump 40 min. Dial *XXX# to confirm.');
+    list.push('NARO-WATER: DRY SPELL WARNING: little rain expected Thu to next Tue. Your tomatoes will need about 2 waterings. Dial *XXX#.');
+    return list;
+  }
+  function ussdText(node) {
+    var u = state.fp.unit === 'jc' ? 'jerrycans' : 'pump minutes';
+    return {
+      main: 'Root-Zone Water\n1. Today’s advice\n2. Next 7 days\n3. I watered today\n4. My fields\n5. Language\n6. Call my officer',
+      today: (state.logged ? 'Plot 2 Tomatoes: soil water is good. Next watering Thursday.' : 'Plot 2 Tomatoes: WATER TODAY. Give 10 jerrycans per 10 m2 bed or pump 40 min.') + '\n0. Back',
+      week: 'Next 7 days, Plot 2:\nTue ' + (state.logged ? 'done' : 'WATER') + '\nWed-Fri ok\nSat soon\nSun WATER\nMon rain 14 mm\n0. Back',
+      log1: 'How did you water?\n1. Jerrycans\n2. Pump minutes\n0. Back',
+      log2: 'Enter number of ' + u + ':',
+      fields: 'My fields:\n1. Plot 2 Tomatoes - ' + (state.logged ? 'enough' : 'WATER TODAY') + '\n2. Plot 1 Maize - soon\n3. Garden beds - enough\n0. Back',
+      lang: 'Choose language:\n1. English\n2. Luganda\n3. Runyankole\n0. Back',
+      invalid: 'Invalid choice.\n0. Back'
+    }[node];
+  }
+  function fpSend() {
+    var fp = state.fp, v = fp.buf.trim(), n = fp.node;
+    fp.buf = '';
+    if (n === 'main') {
+      var map = { '1': 'today', '2': 'week', '3': 'log1', '4': 'fields', '5': 'lang' };
+      if (v === '6') { fp.view = 'end'; fp.endText = 'Grace Atim, your extension officer, will call you today.'; }
+      else fp.node = map[v] || 'invalid';
+    } else if (n === 'log1') {
+      if (v === '1' || v === '2') { fp.unit = v === '1' ? 'jc' : 'min'; fp.node = 'log2'; }
+      else fp.node = v === '0' ? 'main' : 'invalid';
+    } else if (n === 'log2') {
+      var q = parseInt(v, 10);
+      if (!(q >= 1 && q <= 200)) { fp.node = 'invalid'; }
+      else {
+        var label = q + (fp.unit === 'jc' ? ' jerrycans' : ' pump minutes');
+        state.logged = true; state.unit = fp.unit; if (fp.unit === 'jc') state.jc = q; else state.min = q;
+        fp.view = 'end'; fp.endText = 'Saved: ' + label + ' on Plot 2. Your soil water is topped up. Thank you.';
+        fp.extraSms.push('NARO-WATER: Thank you Okello. ' + label + ' recorded for Plot 2.'); fp.unread += 1;
+      }
+    } else if (n === 'lang') {
+      var langs = { '1': 'English', '2': 'Luganda', '3': 'Runyankole' };
+      if (langs[v]) { state.lang = langs[v]; fp.view = 'end'; fp.endText = 'Language set to ' + langs[v] + '.'; }
+      else fp.node = v === '0' ? 'main' : 'invalid';
+    } else {
+      fp.node = 'main';
+    }
+    render();
+  }
+  function fpAct(a) {
+    var fp = state.fp;
+    if (a === 'left') {
+      if (fp.view === 'idle') { fp.view = 'inbox'; fp.unread = 0; }
+      else if (fp.view === 'inbox' || fp.view === 'end') { fp.view = 'idle'; }
+      else if (fp.view === 'ussd') { fpSend(); return; }
+    } else if (a === 'right') {
+      if (fp.buf) fp.buf = fp.buf.slice(0, -1);
+      else if (fp.view === 'ussd') { fp.view = 'idle'; fp.node = null; }
+      else if (fp.view === 'idle') { fp.buf = '*XXX#'; }
+      else fp.view = 'idle';
+    } else if (a === 'call') {
+      if (fp.view === 'ussd') { fpSend(); return; }
+      if (/^\*.*#$/.test(fp.buf)) { fp.view = 'ussd'; fp.node = 'main'; fp.buf = ''; }
+      else if (fp.buf) { fp.endText = 'Calling ' + fp.buf + ' … (not part of this demo)'; fp.view = 'end'; fp.buf = ''; }
+    } else if (a === 'end') {
+      fp.view = 'idle'; fp.node = null; fp.buf = '';
+    } else if (a.indexOf('k') === 0) {
+      if (fp.view === 'inbox' || fp.view === 'end') fp.view = 'idle';
+      if (fp.buf.length < 24) fp.buf += a.slice(1);
+    }
+    render();
+  }
+  function featurePhone() {
+    var fp = state.fp, body, left = '', right = '';
+    var lcd = 'font-size:15px;line-height:1.4;color:#13261F;white-space:pre-line';
+    if (fp.view === 'inbox') {
+      body = '<div style="font-size:12px;font-weight:800;color:#26302C">Messages</div>' + smsList().slice(0, 3).map(function (m) {
+        return '<div style="' + lcd + ';font-size:13px;padding:6px 0;border-bottom:1px solid #B5C6B2">' + esc(m) + '</div>';
+      }).join('');
+      left = 'Back';
+    } else if (fp.view === 'ussd') {
+      body = '<div style="' + lcd + '">' + esc(ussdText(fp.node)) + '</div>' +
+        '<div style="margin-top:auto;height:30px;border:1.5px solid #26302C;border-radius:6px;display:flex;align-items:center;padding:0 8px;font-size:16px;font-weight:700">' + esc(fp.buf) + '<span style="width:2px;height:18px;background:#13261F;margin-left:1px"></span></div>';
+      left = 'Send'; right = fp.buf ? 'Clear' : 'Cancel';
+    } else if (fp.view === 'end') {
+      body = '<div style="' + lcd + ';margin:auto 0">' + esc(fp.endText) + '</div>';
+      left = 'OK';
+    } else {
+      body = '<div style="font-size:40px;font-weight:300;text-align:center;margin-top:18px;color:#26302C">06:05</div>' +
+        (fp.unread ? '<div style="margin:10px auto 0;padding:6px 10px;border-radius:8px;background:#26302C;color:#DCE7D8;font-size:13px;font-weight:700">' + fp.unread + ' new message' + (fp.unread > 1 ? 's' : '') + '</div>' : '') +
+        (fp.buf ? '<div style="margin-top:auto;font-size:30px;font-weight:600;text-align:right;color:#13261F;word-break:break-all">' + esc(fp.buf) + '</div>'
+          : '<div style="margin-top:auto;font-size:13px;line-height:1.4;color:#3B4743;text-align:center">Dial *XXX# and press the green key, or press Dial</div>');
+      left = 'Messages'; right = fp.buf ? 'Clear' : 'Dial *XXX#';
+    }
+    var keys = FP_KEYS.map(function (k) {
+      return '<button type="button" class="key" data-act="fp:k' + k[0] + '" aria-label="' + k[0] + '">' + k[0] + (k[1] ? '<small>' + k[1] + '</small>' : '') + '</button>';
+    }).join('');
+    var soft = 'height:40px;border:0;border-radius:12px;background:#3B4743;color:#FFFFFF;font-size:13px;font-weight:700';
+    return '<div style="flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:12px;padding:44px 20px calc(20px + env(safe-area-inset-bottom))">' +
+      '<div style="flex:1 0 180px;max-height:300px;border-radius:12px;background:#DCE7D8;padding:12px 12px 8px;display:flex;flex-direction:column;gap:6px;overflow:hidden">' +
+        '<div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700;color:#3B4743"><span>Network ▂▄▆</span><span>06:05</span></div>' +
+        '<div style="flex:1;display:flex;flex-direction:column;gap:6px;overflow-y:auto">' + body + '</div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:800;color:#26302C;border-top:1.5px solid #9DB09A;padding-top:5px"><span>' + left + '</span><span>' + right + '</span></div>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' +
+        '<button type="button" data-act="fp:left" style="' + soft + '"' + (left ? '' : ' disabled') + '>' + (left || ' ') + '</button>' +
+        '<button type="button" data-act="fp:right" style="' + soft + '"' + (right ? '' : ' disabled') + '>' + (right || ' ') + '</button></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' +
+        '<button type="button" data-act="fp:call" aria-label="Call or send" style="height:40px;border:0;border-radius:12px;background:#1F8A4C;display:flex;align-items:center;justify-content:center">' + icon('phone', '#FFFFFF', 20) + '</button>' +
+        '<button type="button" data-act="fp:end" aria-label="End" style="height:40px;border:0;border-radius:12px;background:#B4342A;display:flex;align-items:center;justify-content:center"><span style="transform:rotate(135deg);display:flex">' + icon('phone', '#FFFFFF', 20) + '</span></button></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">' + keys + '</div>' +
+    '</div>';
+  }
+
+  // =================== EXTENSION OFFICER ===================
+  function farmers() {
+    var base = [
+      { name: 'Okello', phone: '772 123 456', type: 'Smartphone', field: 'Plot 2 · Tomatoes', s: state.logged ? ['ENOUGH', OK] : ['WATER TODAY', RED], x: 120, y: 70 },
+      { name: 'Nakato Sarah', phone: '701 554 210', type: 'Feature phone', field: 'Plot A · Maize', s: ['WATER TODAY', RED], x: 205, y: 118 },
+      { name: 'Ochieng Peter', phone: '782 908 331', type: 'Feature phone', field: 'Beds · Cabbage', s: ['WATER SOON', AMBER], x: 268, y: 64 },
+      { name: 'Auma Rose', phone: '756 330 902', type: 'Smartphone', field: 'Plot 1 · Onions', s: ['WATER TODAY', RED], x: 92, y: 140 },
+      { name: 'Mugisha John', phone: '772 610 448', type: 'Feature phone', field: 'Plot 3 · Beans', s: ['ENOUGH', OK], x: 300, y: 150 },
+      { name: 'Namuli Esther', phone: '704 221 865', type: 'Smartphone', field: 'Garden · Tomatoes', s: ['ENOUGH', OK], x: 168, y: 46 }
+    ];
+    return state.off.extra.concat(base);
+  }
+  function oTile(n, label, c) {
+    return '<div style="background:#FFFFFF;border-radius:16px;padding:14px 12px;display:flex;flex-direction:column;gap:4px">' +
+      '<div style="font-size:28px;font-weight:800;color:' + c + ';letter-spacing:-0.5px">' + n + '</div><div style="font-size:12px;font-weight:600;color:#4B5E57;line-height:1.3">' + label + '</div></div>';
+  }
+  function farmerRow(f, i, last) {
+    return '<div style="display:flex;align-items:center;gap:12px;padding:12px 0;' + (last ? '' : 'border-bottom:1px solid #E6EDEA') + '">' +
+      '<span style="width:40px;height:40px;flex-shrink:0;border-radius:20px;background:#E3F1EB;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#0A5C45">' + esc(f.name.split(' ').map(function (w) { return w[0]; }).join('').slice(0, 2)) + '</span>' +
+      '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><div style="font-size:15px;font-weight:700">' + esc(f.name) + '</div>' +
+      '<div style="font-size:12px;color:#4B5E57">' + esc(f.field) + ' · ' + esc(f.type) + '</div></div>' + chip(f.s[0], f.s[1], 11) +
+      '<a href="tel:+256000000000" aria-label="Call ' + esc(f.name) + '" style="width:40px;height:40px;flex-shrink:0;border-radius:20px;background:#0A5C45;display:flex;align-items:center;justify-content:center">' + icon('phone', '#FFFFFF', 18) + '</a></div>';
+  }
+  function oHome() {
+    var fs = farmers(), today = fs.filter(function (f) { return f.s[1] === RED; }), soon = fs.filter(function (f) { return f.s[1] === AMBER; });
+    var dots = fs.filter(function (f) { return f.x; }).map(function (f) {
+      var col = f.s[1] === RED ? '#C0392B' : f.s[1] === AMBER ? '#E0A33A' : '#2E8B57';
+      return '<circle cx="' + f.x + '" cy="' + f.y + '" r="8" fill="' + col + '" stroke="#FFFFFF" stroke-width="2.5"><title>' + esc(f.name) + '</title></circle>';
+    }).join('');
+    return '<div class="scroll">' +
+      '<div style="background:#0A5C45;color:#FFFFFF;padding:44px 20px 22px;display:flex;flex-direction:column;gap:4px">' +
+        '<div style="font-size:15px;color:#CFE8DD">Good morning,</div><div style="font-size:24px;font-weight:800">Grace Atim</div>' +
+        '<div style="font-size:13px;color:#CFE8DD">Extension officer · Pilot catchment · updated 06:00</div></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:16px 16px 0">' +
+        oTile(fs.length, 'My farmers', C.ink) + oTile(today.length, 'Need water today', RED.fg) + oTile(soon.length, 'Need water soon', AMBER.fg) + '</div>' +
+      '<div style="margin:14px 16px 0;background:#FFFFFF;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:15px;font-weight:800">Catchment map</div><span style="font-size:12px;color:#4B5E57">sample layout</span></div>' +
+        '<svg viewBox="0 0 360 190" width="100%" role="img" aria-label="Map of farmers coloured by water status">' +
+          '<path d="M30 60 C60 10 160 8 230 20 C300 30 345 60 340 110 C335 160 280 182 200 178 C120 175 50 170 28 128 C18 106 20 80 30 60 Z" fill="#EAF4EE" stroke="#9CC7AE" stroke-width="2"></path>' +
+          '<path d="M40 100 C90 92 130 110 175 100 C220 90 260 112 330 98" fill="none" stroke="#8DB7DD" stroke-width="5" stroke-linecap="round"></path>' +
+          '<rect x="190" y="105" width="150" height="70" rx="10" fill="#FFF1D6" opacity="0.8"></rect>' +
+          '<text x="265" y="168" text-anchor="middle" font-size="11" font-weight="700" fill="#7A4600">dry-spell watch</text>' + dots + '</svg>' +
+        '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#4B5E57">' +
+          '<span style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:5px;background:#C0392B"></span>Water today</span>' +
+          '<span style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:5px;background:#E0A33A"></span>Water soon</span>' +
+          '<span style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:5px;background:#2E8B57"></span>Enough</span></div></div>' +
+      '<div style="padding:20px 16px 0;font-size:16px;font-weight:800">Need water today</div>' +
+      '<div style="margin:10px 16px 20px;background:#FFFFFF;border-radius:18px;padding:2px 14px">' +
+        (today.length ? today.map(function (f, i) { return farmerRow(f, i, i === today.length - 1); }).join('') : '<div style="padding:16px 0;font-size:14px;color:#4B5E57">No one needs water today.</div>') + '</div>' +
+    '</div>';
+  }
+  function oFarmers() {
+    var fs = farmers();
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('My farmers', fs.length + ' farmers in the pilot catchment') +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:2px 14px">' + fs.map(function (f, i) { return farmerRow(f, i, i === fs.length - 1); }).join('') + '</div>' +
+      '<button type="button" data-act="o:oreg" style="' + BTN_PRIMARY + '">Register a farmer</button></div>';
+  }
+  function field(id, label, value, type, extra) {
+    return '<label for="' + id + '" style="font-size:13px;font-weight:700;color:#4B5E57">' + label + '</label>' +
+      '<input id="' + id + '" data-field="' + id + '" type="' + (type || 'text') + '" value="' + esc(value || '') + '" ' + (extra || '') +
+      ' style="height:50px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 14px;font-size:16px;color:#13261F;background:#FFFFFF;min-width:0;width:100%">';
+  }
+  function choice(group, options, current) {
+    return '<div style="display:flex;gap:8px;flex-wrap:wrap">' + options.map(function (o) { return pill(o, current === o, 'opick:' + group + ':' + o); }).join('') + '</div>';
+  }
+  var form = { fname: '', fphone: '', farea: '10' };
+  function oReg() {
+    var o = state.off;
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('Register a farmer', 'Works offline. Sends when you have signal.') +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px">' +
+        field('fname', 'Farmer name', form.fname, 'text', 'autocomplete="off"') +
+        field('fphone', 'Phone number (+256)', form.fphone, 'tel', 'inputmode="tel" placeholder="7XX XXX XXX"') +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57;margin-top:4px">Phone type</div>' + choice('ptype', ['Feature phone', 'Smartphone'], o.ptype) +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57;margin-top:4px">Crop</div>' + choice('crop', ['Tomatoes', 'Maize', 'Beans', 'Cabbage'], o.crop) +
+        field('farea', 'Bed or field size (m²)', form.farea, 'number', 'inputmode="numeric" min="10"') +
+        '<button type="button" data-act="ogps" style="margin-top:4px;height:50px;border-radius:12px;border:1.5px dashed ' + (o.gps ? C.green : '#B9CBC4') + ';background:' + (o.gps ? '#E3F1EB' : '#FFFFFF') + ';color:' + (o.gps ? C.green : C.ink) + ';font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px">' +
+          icon('pin', o.gps ? C.green : C.ink, 18) + (o.gps ? 'Location captured: 0.3476, 32.5825 (±8 m)' : 'Capture field location (GPS)') + '</button>' +
+        (o.err ? '<div role="alert" style="padding:10px 12px;border-radius:10px;background:#FDE8E6;color:#A11B12;font-size:14px;font-weight:600">' + esc(o.err) + '</div>' : '') +
+      '</div>' +
+      '<button type="button" data-act="osave" style="' + BTN_PRIMARY + '">Register and send welcome SMS</button></div>';
+  }
+  var soil = { sand: '42', silt: '23', clay: '35', bd: '1.32', soc: '1.8' };
+  function soilChecks() {
+    var sum = (parseFloat(soil.sand) || 0) + (parseFloat(soil.silt) || 0) + (parseFloat(soil.clay) || 0);
+    var bd = parseFloat(soil.bd), soc = parseFloat(soil.soc);
+    return [
+      [sum >= 95 && sum <= 105, 'Sand + silt + clay = ' + Math.round(sum * 10) / 10 + '% (must be 95–105%)'],
+      [bd >= 0.8 && bd <= 2.0, 'Bulk density ' + (isNaN(bd) ? '?' : bd) + ' g/cm³ (0.8–2.0)'],
+      [soc >= 0 && soc <= 20, 'Organic carbon ' + (isNaN(soc) ? '?' : soc) + '% (0–20%)']
+    ];
+  }
+  function checksHtml() {
+    return soilChecks().map(function (c) {
+      return '<div style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:' + (c[0] ? OK.fg : RED.fg) + '">' +
+        (c[0] ? icon('check', OK.fg, 16) : '<span style="width:16px;text-align:center;font-weight:800">!</span>') + esc(c[1]) + '</div>';
+    }).join('');
+  }
+  function oSoil() {
+    var o = state.off;
+    var num = function (id, label) {
+      return '<div style="display:flex;flex-direction:column;gap:6px;min-width:0"><label for="' + id + '" style="font-size:13px;font-weight:700;color:#4B5E57">' + label + '</label>' +
+        '<input id="' + id + '" data-soil="' + id + '" type="number" inputmode="decimal" step="any" value="' + esc(soil[id]) + '" style="height:50px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 12px;font-size:16px;width:100%;min-width:0"></div>';
+    };
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('Soil sample', 'Okello · Plot 2 · lab results') +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px">' +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57">Depth</div>' + choice('depth', ['0–15 cm', '15–30 cm', '30–60 cm', '60–100 cm'], o.depth) +
+        '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">' + num('sand', 'Sand %') + num('silt', 'Silt %') + num('clay', 'Clay %') + '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' + num('bd', 'Bulk density g/cm³') + num('soc', 'Organic carbon %') + '</div>' +
+        '<div id="soilchecks" style="display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:12px;background:#F3F6F5">' + checksHtml() + '</div>' +
+      '</div>' +
+      '<button type="button" data-act="osoilsave" style="' + BTN_PRIMARY + '">Save sample</button>' +
+      '<div style="font-size:13px;line-height:1.5;color:#4B5E57;text-align:center">The server turns these values into the field’s water-holding capacity.</div></div>';
+  }
+  function officerNav() {
+    var s = state.off.screen;
+    var item = function (key, label, ic) {
+      var col = s === key ? C.green : '#5E716A';
+      return '<button type="button" data-act="o:' + key + '" ' + (s === key ? 'aria-current="page" ' : '') + 'style="height:60px;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:700;color:' + col + '">' + icon(ic, col) + label + '</button>';
+    };
+    return '<nav aria-label="Officer" style="height:calc(76px + env(safe-area-inset-bottom));flex-shrink:0;background:#FFFFFF;border-top:1px solid #DCE5E1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;padding:8px 6px env(safe-area-inset-bottom)">' +
+      item('ohome', 'Home', 'home') + item('ofarmers', 'Farmers', 'user') + item('oreg', 'Register', 'plus') + item('osoil', 'Soil', 'field') + '</nav>';
+  }
+
+  // =================== SIDE PANEL (desktop) ===================
+  function side() {
+    var m = state.mode, steps = {
+      choose: ['Pick one of the three views.', 'Use the label at the top of the phone to switch at any time.'],
+      farmer: ['Tap <strong>Continue</strong>, then <strong>Verify</strong>.', 'Read today’s advice on the home screen.', 'Tap <strong>I watered</strong>, set the amount and <strong>Save</strong>.', 'Watch the bucket fill and the 7-day plan change.'],
+      feature: ['Press <strong>Messages</strong> to read the advice SMS.', 'Press <strong>Dial *XXX#</strong>, then the green key.', 'Type <strong>3</strong>, Send, <strong>1</strong>, Send, <strong>10</strong>, Send to log 10 jerrycans.', 'Switch to the smartphone view: the same farmer’s bucket is now full.'],
+      officer: ['See who needs water today on the map.', 'Open <strong>Register</strong>, add a farmer and capture GPS.', 'Open <strong>Soil</strong> and change sand to 60: the check turns red.']
+    }[m] || [];
+    var b = function (mode, label) { return '<button type="button" data-act="mode:' + mode + '" aria-current="' + (m === mode) + '">' + label + '</button>'; };
+    return '<h1>Root-Zone Water — demo</h1><p>A clickable concept demo of the irrigation advice service for smallholder farmers. All names and numbers are sample data.</p>' +
+      '<ol>' + steps.map(function (s) { return '<li>' + s + '</li>'; }).join('') + '</ol>' +
+      '<div class="modes">' + b('farmer', 'Farmer with a smartphone') + b('feature', 'Farmer with a basic phone') + b('officer', 'Extension officer') + '</div>' +
+      '<p style="margin-top:16px">On a phone, choose <strong>Add to Home Screen</strong> to use it like an app.</p>';
+  }
+
+  // ---------- render ----------
+  function render() {
+    var m = state.mode, body = '', navHtml = '';
+    app.className = 'phone' + (m === 'feature' ? ' feature' : '');
+    if (m === 'choose') body = chooser();
+    else if (m === 'feature') body = featurePhone();
+    else if (m === 'officer') {
+      var o = state.off.screen;
+      body = o === 'ofarmers' ? oFarmers() : o === 'oreg' ? oReg() : o === 'osoil' ? oSoil() : oHome();
+      navHtml = officerNav();
+    } else {
+      var d = derive(), s = state.screen;
+      if (s === 'login') body = login();
+      else if (s === 'otp') body = otp();
+      else if (s === 'plan') body = plan(d);
+      else if (s === 'log') body = logScreen();
+      else if (s === 'alerts') body = alertsScreen(d);
+      else if (s === 'fields') body = fieldsScreen(d);
+      else if (s === 'more') body = more();
+      else body = home(d);
+      if (s !== 'login' && s !== 'otp') navHtml = nav();
+    }
+    var tag = m === 'choose' ? '' : '<button type="button" class="demo-tag" data-act="mode:choose" style="pointer-events:auto;border:0;cursor:pointer">DEMO · SWITCH VIEW</button>';
+    var toast = state.toast ? '<div role="status" style="position:absolute;left:16px;right:16px;bottom:' + (navHtml ? 100 : 24) + 'px;z-index:30;background:#13261F;color:#FFFFFF;border-radius:14px;padding:14px 16px;font-size:14px;font-weight:600;display:flex;gap:10px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,0.25)">' + icon('check', '#7EE2A8', 20) + esc(state.toast) + '</div>' : '';
+    app.innerHTML = tag + body + toast + navHtml;
+    sideEl.innerHTML = side();
+  }
+  function showToast(t) {
+    set({ toast: t });
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { set({ toast: '' }); }, 2800);
+  }
+
+  app.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t) return;
+    if (t.id === 'phone') state.phone = t.value;
+    if (t.dataset && t.dataset.field) form[t.dataset.field] = t.value;
+    if (t.dataset && t.dataset.soil) { soil[t.dataset.soil] = t.value; var box = document.getElementById('soilchecks'); if (box) box.innerHTML = checksHtml(); }
+  });
+  function handle(a) {
+    var parts = a.split(':'), cmd = parts[0], arg = parts.slice(1).join(':');
+    if (cmd === 'mode') set({ mode: arg });
+    else if (cmd === 'fp') fpAct(arg);
+    else if (cmd === 'o') { state.off.err = ''; state.off.screen = arg; render(); }
+    else if (cmd === 'opick') { var g = arg.split(':'); state.off[g[0]] = g.slice(1).join(':'); render(); }
+    else if (cmd === 'ogps') { state.off.gps = true; render(); }
+    else if (cmd === 'osave') {
+      var name = form.fname.trim(), ph = form.fphone.replace(/\s+/g, '');
+      if (!name) { state.off.err = 'Enter the farmer’s name.'; render(); return; }
+      if (!/^7\d{8}$/.test(ph)) { state.off.err = 'Enter a 9-digit Ugandan mobile number starting with 7.'; render(); return; }
+      if (!state.off.gps) { state.off.err = 'Capture the field location first.'; render(); return; }
+      state.off.extra.unshift({ name: name, phone: ph, type: state.off.ptype, field: 'New field · ' + state.off.crop, s: ['NEW · SOIL PENDING', BLUE] });
+      form.fname = ''; form.fphone = ''; state.off.gps = false; state.off.err = ''; state.off.screen = 'ofarmers';
+      showToast('Registered. Welcome SMS sent to +256 ' + ph.slice(0, 3) + ' ' + ph.slice(3, 6) + ' ' + ph.slice(6) + '.');
+    } else if (cmd === 'osoilsave') {
+      if (soilChecks().every(function (c) { return c[0]; })) showToast('Sample saved for ' + state.off.depth + '. It will sync when you have signal.');
+      else showToast('Fix the values marked in red before saving.');
+    }
+    else if (cmd === 'go') set({ screen: arg });
+    else if (cmd === 'lang') set({ lang: arg });
+    else if (cmd === 'unit') set({ unit: arg });
+    else if (cmd === 'day') set({ day: arg });
+    else if (cmd === 'inc') set(state.unit === 'jc' ? { jc: state.jc + 1 } : { min: state.min + 5 });
+    else if (cmd === 'dec') set(state.unit === 'jc' ? { jc: Math.max(1, state.jc - 1) } : { min: Math.max(5, state.min - 5) });
+    else if (cmd === 'save') { state.logged = true; state.screen = 'home'; showToast('Saved. Your soil water is topped up.'); }
+    else if (cmd === 'restart') set({ screen: 'login', logged: false, jc: 10, min: 40, unit: 'jc', day: 'Today', toast: '' });
+  }
+  app.addEventListener('click', function (e) { var el = e.target.closest('[data-act]'); if (el && !el.disabled) handle(el.getAttribute('data-act')); });
+  sideEl.addEventListener('click', function (e) { var el = e.target.closest('[data-act]'); if (el) handle(el.getAttribute('data-act')); });
+  document.addEventListener('keydown', function (e) {
+    if (state.mode !== 'feature' || (e.target && e.target.tagName === 'INPUT')) return;
+    if (/^[0-9*#]$/.test(e.key)) fpAct('k' + e.key);
+    else if (e.key === 'Enter') fpAct('call');
+    else if (e.key === 'Backspace') fpAct('right');
+    else if (e.key === 'Escape') fpAct('end');
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
