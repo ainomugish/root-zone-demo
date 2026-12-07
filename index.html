@@ -9,12 +9,18 @@
 <meta name="apple-mobile-web-app-title" content="Root-Zone Water">
 <title>Root-Zone Water — Demo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; }
-  body { background: #DDE5E2; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #13261F; }
-  button, input { font-family: inherit; }
+  body { background: #DDE5E2; font-family: "Nunito Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #13261F; }
+  button, input, select { font-family: inherit; }
+  .leaflet-container { font-family: inherit; background: #CFDCD6; }
+  .leaflet-control-attribution { font-size: 10px; }
+  .rz-pin { background: none; border: 0; }
   button { cursor: pointer; }
   button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #F5B83D; outline-offset: 2px; }
   .stage { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
@@ -25,6 +31,7 @@
   .side p { font-size: 15px; line-height: 1.55; color: #4B5E57; margin: 0 0 10px; }
   .side ol { padding-left: 20px; font-size: 15px; line-height: 1.6; color: #4B5E57; }
   .scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
+  .scroll > * { flex-shrink: 0; }
   .demo-tag { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 20; background: rgba(19, 38, 31, 0.82);
               color: #FFFFFF; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; padding: 4px 10px; border-radius: 10px; pointer-events: none; }
   .phone.feature { width: 340px; height: 720px; border-radius: 48px; background: #26302C; box-shadow: 0 30px 80px rgba(10, 40, 30, 0.3); }
@@ -61,7 +68,9 @@
   var state = { mode: startMode || (start ? 'farmer' : 'choose'), screen: start || 'login', phone: '772 123 456', lang: 'English', logged: false,
                 unit: 'jc', jc: 10, min: 40, day: 'Today', toast: '',
                 fp: { view: 'idle', buf: '', node: null, endText: '', unit: 'jc', unread: 1, extraSms: [] },
-                off: { screen: 'ohome', gps: false, err: '', extra: [], ptype: 'Feature phone', crop: 'Tomatoes', depth: '0–15 cm' } };
+                off: { screen: 'ohome', phone: '700 000 001', confirmOut: false, err: '', extra: [], ptype: 'Feature phone', crop: 'Tomatoes', depth: '0–20 cm', unit: 'acres', method: 'can', can: '20 L', bottle: '1.5 L' },
+                loc: null, why: 'can', newFields: [], mapType: 'sat', logKind: 'water', rainMm: 12, rainDay: 'Today', rains: [],
+                af: { crop: 'Maize', size: '0.25', method: 'can', can: '20 L', bottle: '1.5 L' } };
   var sideEl = document.getElementById('side');
   var toastTimer = null;
   var app = document.getElementById('app');
@@ -89,6 +98,8 @@
       check: '<path d="M5 12l5 5L20 7"></path>',
       home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path>',
       user: '<circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path>',
+      users: '<circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20a6.5 6.5 0 0 1 13 0"></path><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"></path>',
+      logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"></path><path d="M10 16l-4-4 4-4M6 12h10"></path>',
       phone2: '<rect x="6" y="2" width="12" height="20" rx="3"></rect><path d="M10.5 18h3"></path>',
       keypad: '<rect x="6" y="2" width="12" height="20" rx="3"></rect><rect x="8.5" y="4.5" width="7" height="5" rx="1"></rect><path d="M9 13h.01M12 13h.01M15 13h.01M9 16h.01M12 16h.01M15 16h.01M9 19h.01M12 19h.01M15 19h.01"></path>',
       clipboard: '<rect x="5" y="4" width="14" height="18" rx="2"></rect><path d="M9 4V3h6v1M9 11h6M9 15h4"></path>'
@@ -111,12 +122,310 @@
       ';font-size:14px;font-weight:700">' + esc(name) + '</button>';
   }
 
+
+  // ---------- Uganda map (Natural Earth, public domain; simplified) ----------
+  var UGA_PATH="M234.2 278.3L228.5 278.3L219.2 278.3L210.0 278.3L200.8 278.3L191.5 278.3L182.3 278.3L173.0 278.3L163.8 278.3L154.5 278.3L145.3 278.3L136.1 278.3L126.8 278.3L117.6 278.3L108.3 278.3L99.1 278.3L89.8 278.3L80.6 278.3L75.1 278.3L74.0 278.1L73.3 277.9L69.8 278.6L66.2 280.9L62.3 281.8L58.2 281.4L55.6 281.6L52.6 281.5L49.9 282.1L47.9 284.1L45.8 287.5L42.0 291.4L39.0 294.9L36.5 297.4L30.7 301.4L27.6 302.6L26.0 302.4L25.0 301.7L23.2 296.5L22.1 295.6L10.9 298.3L9.2 298.4L9.4 296.8L8.5 284.5L8.4 277.0L9.9 272.3L10.7 266.9L10.8 262.1L12.9 254.0L12.1 249.2L14.8 232.1L15.5 229.3L16.5 221.1L18.2 218.5L19.6 217.5L21.6 212.5L25.2 204.4L27.8 200.3L27.2 191.2L27.6 185.0L28.2 183.6L33.7 181.3L40.7 175.6L43.7 168.9L47.9 164.6L56.0 161.8L80.2 138.7L91.5 126.3L96.3 119.9L96.5 117.6L97.4 114.6L95.5 112.2L93.2 110.1L92.4 108.2L90.4 107.2L87.5 107.2L85.6 105.8L83.4 103.0L81.2 101.2L74.4 101.4L69.1 98.5L69.2 94.6L71.2 86.9L75.2 78.2L75.4 75.7L74.9 73.7L73.9 71.9L72.1 70.1L70.4 68.0L71.7 61.7L74.2 55.5L76.3 52.4L78.3 48.9L77.8 46.1L74.8 44.7L76.3 41.9L79.5 37.2L85.7 32.5L91.1 29.3L94.7 29.3L101.8 31.8L108.2 34.8L111.7 35.0L115.9 33.7L124.7 28.5L126.8 30.1L129.4 33.3L132.2 38.6L137.7 41.0L140.4 42.7L142.3 43.2L143.3 42.7L145.4 38.6L148.0 36.3L152.7 33.5L163.0 31.2L170.4 30.5L173.5 30.0L178.8 28.7L187.1 24.4L195.2 29.9L204.1 31.0L212.6 30.9L215.3 29.3L216.8 28.0L225.8 19.0L238.0 6.7L246.1 24.0L248.9 25.0L248.5 26.5L247.8 27.9L253.1 32.1L259.6 34.2L262.0 36.4L262.2 38.7L260.0 48.7L260.4 51.6L262.5 61.7L266.4 64.0L269.8 74.1L276.8 78.4L277.8 79.7L279.4 84.6L281.6 90.0L283.2 91.2L284.2 91.5L286.3 97.3L285.1 100.5L286.7 110.2L289.3 119.0L290.0 129.4L290.1 134.0L290.0 136.8L289.4 140.7L288.1 143.0L285.9 145.3L283.5 148.8L281.3 152.5L279.9 154.4L281.0 160.0L280.7 161.5L280.2 162.2L277.0 163.1L273.0 164.6L270.5 166.1L267.0 168.9L264.3 172.0L260.6 181.1L254.4 188.2L253.4 190.5L247.6 194.7L245.0 199.9L243.4 206.3L241.1 210.9L236.2 217.2L235.1 227.1L235.3 246.9L234.0 269.4L234.2 278.3Z";
+  var UGA_POLY=[[33.903,-1.002],[33.794,-1.002],[33.616,-1.002],[33.438,-1.002],[33.261,-1.002],[33.083,-1.002],[32.905,-1.002],[32.727,-1.002],[32.55,-1.002],[32.372,-1.002],[32.194,-1.002],[32.016,-1.002],[31.839,-1.002],[31.661,-1.002],[31.483,-1.002],[31.305,-1.002],[31.128,-1.002],[30.95,-1.002],[30.845,-1.002],[30.824,-0.999],[30.809,-0.995],[30.742,-1.008],[30.673,-1.051],[30.599,-1.07],[30.52,-1.062],[30.51,-1.067],[30.47,-1.066],[30.412,-1.063],[30.36,-1.075],[30.321,-1.113],[30.28,-1.179],[30.207,-1.254],[30.15,-1.321],[30.102,-1.369],[29.991,-1.447],[29.93,-1.47],[29.9,-1.466],[29.882,-1.452],[29.847,-1.352],[29.825,-1.336],[29.61,-1.387],[29.577,-1.388],[29.58,-1.357],[29.564,-1.121],[29.562,-0.977],[29.59,-0.887],[29.606,-0.783],[29.608,-0.691],[29.648,-0.535],[29.633,-0.442],[29.684,-0.114],[29.698,-0.06],[29.718,0.098],[29.75,0.147],[29.778,0.166],[29.815,0.264],[29.885,0.419],[29.934,0.499],[29.924,0.674],[29.932,0.793],[29.943,0.819],[30.047,0.864],[30.183,0.973],[30.24,1.103],[30.321,1.185],[30.478,1.239],[30.478,1.239],[30.943,1.683],[31.159,1.922],[31.253,2.045],[31.256,2.088],[31.274,2.146],[31.236,2.191],[31.191,2.232],[31.176,2.27],[31.138,2.289],[31.082,2.288],[31.045,2.316],[31.004,2.369],[30.962,2.403],[30.83,2.4],[30.729,2.455],[30.73,2.53],[30.77,2.678],[30.847,2.847],[30.851,2.894],[30.84,2.933],[30.821,2.968],[30.787,3.001],[30.754,3.042],[30.779,3.163],[30.828,3.283],[30.868,3.342],[30.906,3.409],[30.895,3.464],[30.839,3.491],[30.868,3.544],[30.929,3.634],[31.048,3.725],[31.152,3.786],[31.222,3.786],[31.357,3.738],[31.48,3.68],[31.547,3.678],[31.629,3.701],[31.798,3.803],[31.839,3.77],[31.888,3.709],[31.942,3.608],[32.048,3.561],[32.099,3.529],[32.136,3.52],[32.156,3.528],[32.197,3.608],[32.246,3.651],[32.336,3.706],[32.535,3.75],[32.677,3.763],[32.737,3.773],[32.838,3.798],[32.997,3.88],[33.154,3.775],[33.324,3.754],[33.489,3.755],[33.54,3.787],[33.568,3.812],[33.742,3.985],[33.976,4.22],[34.132,3.889],[34.186,3.87],[34.178,3.841],[34.165,3.813],[34.267,3.733],[34.393,3.692],[34.438,3.651],[34.442,3.606],[34.399,3.413],[34.407,3.358],[34.448,3.163],[34.523,3.12],[34.589,2.925],[34.723,2.842],[34.742,2.818],[34.773,2.723],[34.814,2.62],[34.847,2.596],[34.866,2.59],[34.906,2.48],[34.883,2.418],[34.914,2.23],[34.964,2.062],[34.978,1.862],[34.978,1.774],[34.976,1.72],[34.965,1.643],[34.941,1.599],[34.898,1.556],[34.851,1.489],[34.81,1.417],[34.784,1.381],[34.804,1.273],[34.799,1.245],[34.788,1.231],[34.727,1.214],[34.649,1.185],[34.602,1.156],[34.535,1.102],[34.482,1.042],[34.411,0.867],[34.293,0.731],[34.273,0.686],[34.161,0.605],[34.112,0.505],[34.081,0.382],[34.037,0.295],[33.943,0.174],[33.921,-0.017],[33.924,-0.398],[33.9,-0.832],[33.903,-1.002]];
+  var LAKES_PATH="M107.7 102.2L103.8 107.6L103.2 108.6L103.3 111.8L104.0 127.6L103.3 129.6L102.4 130.7L101.1 130.8L99.9 132.5L99.0 135.6L97.1 138.4L91.8 142.7L89.9 143.6L85.3 144.9L83.9 145.8L81.6 146.8L77.6 150.9L72.0 158.1L69.0 162.6L68.6 164.3L62.1 172.1L60.8 172.7L59.2 173.1L57.6 172.1L57.2 171.6L57.4 167.9L56.8 165.2L56.8 163.6L57.3 163.2L56.9 162.3L56.0 161.8L55.6 160.8L54.6 160.7L52.7 161.0L52.0 160.9L51.3 158.8L54.1 154.3L56.1 149.9L58.7 146.5L61.9 144.1L66.2 139.0L68.3 137.7L76.3 129.5L79.8 126.6L82.3 125.7L92.5 118.4L96.7 114.2L99.0 110.5L101.1 107.1L105.6 102.0L107.9 101.4L107.7 102.2ZM276.5 231.0L281.5 240.5L280.7 241.6L275.8 243.1L269.2 243.3L264.0 244.6L263.0 245.4L263.9 250.3L262.9 251.9L261.3 252.3L258.7 250.1L256.3 250.1L253.5 249.3L250.5 249.2L248.3 250.6L243.3 256.3L242.3 259.7L242.7 263.9L244.7 267.7L247.7 271.9L246.7 275.1L245.5 276.9L242.8 278.1L242.5 280.0L235.6 288.0L234.1 291.0L234.4 292.7L236.7 294.9L236.2 295.9L231.1 296.0L230.3 297.1L230.3 298.5L229.6 299.3L229.9 300.3L234.8 303.9L235.1 304.9L233.4 304.9L228.3 303.4L225.2 303.2L222.8 303.6L221.9 304.5L220.8 307.9L221.9 309.6L222.3 311.4L218.5 314.1L218.0 317.8L215.6 319.8L212.6 321.0L208.1 320.4L206.2 321.4L204.4 323.2L202.7 326.1L210.6 325.8L212.0 326.4L212.7 327.7L214.3 329.1L214.4 330.0L208.6 330.1L206.7 331.9L202.8 331.4L199.3 333.9L199.0 335.2L201.6 336.6L214.1 338.6L217.6 338.9L226.3 336.0L228.5 336.6L229.3 338.4L229.3 340.2L227.1 342.6L218.1 348.8L213.7 352.6L209.7 354.1L210.2 356.3L209.9 357.3L208.8 357.8L198.1 355.6L190.7 351.5L187.1 351.1L184.3 352.1L182.4 353.6L181.6 355.4L181.2 364.7L184.5 372.7L185.3 374.3L181.6 375.0L175.8 380.7L174.7 381.4L175.4 377.5L175.0 375.3L179.3 371.7L180.0 369.6L177.5 363.8L178.1 358.5L177.4 357.0L174.3 356.9L171.7 356.3L170.8 355.7L170.1 353.9L168.7 353.0L163.7 356.6L163.0 355.9L163.0 354.2L162.3 353.8L158.1 353.3L155.6 352.2L153.8 350.7L151.8 346.0L149.9 344.9L147.7 344.9L146.2 346.3L144.2 349.2L141.2 349.8L140.2 350.7L142.5 355.5L143.0 357.5L142.0 358.1L136.8 357.0L134.5 358.6L133.6 361.8L134.1 365.4L135.4 369.5L133.7 369.3L130.9 365.2L129.9 365.6L129.2 366.6L127.3 366.9L125.8 371.7L124.9 371.3L124.0 369.2L123.8 366.2L125.6 362.5L123.2 361.2L121.8 359.7L121.4 357.7L124.1 354.4L123.8 353.1L123.1 350.9L121.6 348.7L119.7 347.2L118.3 344.6L118.3 334.3L117.7 331.0L117.7 326.7L122.9 303.8L125.4 300.0L126.1 296.9L128.2 283.0L128.0 280.5L127.3 279.1L126.3 278.9L125.0 279.3L123.9 278.7L123.1 274.9L122.5 272.4L121.3 269.7L120.8 267.3L125.7 255.8L128.3 251.2L134.9 242.9L135.2 239.5L133.9 237.2L132.1 235.6L131.7 234.4L132.6 233.1L136.9 230.9L138.1 229.1L143.5 228.3L146.1 225.7L148.6 226.5L150.1 225.1L153.5 225.4L155.2 222.8L156.7 221.6L158.0 221.4L158.5 223.3L160.5 223.5L162.9 222.6L164.5 221.1L165.8 216.2L167.2 214.0L168.8 213.1L170.6 216.3L172.2 216.9L170.4 219.1L170.1 220.1L171.2 220.6L173.4 220.6L175.7 220.0L179.5 217.4L180.9 217.4L181.8 220.4L182.8 221.2L185.0 220.6L188.3 218.6L190.8 216.1L191.2 213.8L194.3 213.1L197.7 206.0L196.9 203.9L199.9 202.7L201.4 202.1L203.4 202.7L206.1 201.7L206.3 202.7L204.5 207.0L205.6 208.0L211.2 208.8L212.4 209.8L212.4 210.9L210.1 212.1L210.5 213.5L212.3 214.9L214.9 215.5L217.4 214.6L220.5 210.6L222.6 209.8L224.3 210.2L225.1 214.2L225.9 215.4L232.0 216.6L236.3 214.9L237.9 215.1L237.8 221.6L238.3 224.9L239.4 227.5L240.7 229.4L242.3 230.4L245.2 230.3L245.7 230.9L244.8 233.1L245.3 234.7L250.9 239.7L254.0 244.4L255.3 244.7L256.6 243.7L257.6 242.5L258.4 238.9L261.0 236.4L267.2 233.7L276.5 231.0ZM1.0 258.9L-1.7 259.5L-3.4 256.2L-3.8 253.7L-2.1 249.7L0.9 243.8L5.0 235.6L10.3 233.2L12.7 232.4L19.9 232.5L25.3 235.2L24.3 241.9L12.6 252.6L5.7 258.0L2.7 257.8L1.0 258.9ZM212.5 140.8L210.2 140.9L204.6 141.8L199.0 143.8L195.6 146.0L193.8 148.0L194.5 149.1L197.9 149.4L200.6 149.7L200.3 150.6L198.0 151.9L197.4 153.4L199.8 154.1L201.9 153.3L203.0 152.4L203.9 153.5L204.2 155.7L203.0 158.3L201.3 161.1L200.7 162.6L199.2 161.0L195.9 159.2L193.6 157.9L188.2 154.4L181.9 151.8L180.4 151.7L180.1 152.4L180.3 153.2L181.6 154.4L181.6 158.0L179.9 156.9L178.0 154.0L176.1 153.3L174.9 153.7L174.3 155.6L173.8 156.5L169.6 154.7L165.4 152.8L164.0 151.5L163.1 148.4L163.5 147.1L167.0 147.5L173.4 145.9L176.9 144.0L176.7 145.3L177.4 145.6L180.0 145.3L184.0 144.9L186.2 145.4L187.1 145.7L188.4 145.1L190.7 142.9L192.5 141.2L193.1 141.7L193.9 142.2L195.7 141.0L197.9 139.9L199.5 139.4L201.2 139.7L203.3 140.1L205.8 139.0L208.7 136.2L210.4 136.3L211.0 138.6L211.7 139.3L212.3 140.2ZM-5776.4 -1300.9L-5776.3 -1308.1L-5774.1 -1303.4L-5768.9 -1296.7L-5768.3 -1293.5L-5771.8 -1292.1L-5774.1 -1295.2L-5775.3 -1298.1L-5776.4 -1300.9Z";
+  var MK = 52, LON0 = 29.4, LAT0 = 4.35;
+  function px(lon, lat) { return [(lon - LON0) * MK, (LAT0 - lat) * MK]; }
+  // SAMPLE pilot catchment (placeholder until NARO supplies the real polygons)
+  var CATCH = [[32.30, 0.95], [32.62, 1.02], [32.98, 0.88], [33.06, 0.58], [32.86, 0.38], [32.50, 0.33], [32.28, 0.52]];
+  var TOWNS = [['Kampala', 32.58, 0.35], ['Gulu', 32.30, 2.77], ['Lira', 32.90, 2.25], ['Arua', 30.91, 3.02], ['Mbale', 34.18, 1.08], ['Fort Portal', 30.27, 0.67], ['Mbarara', 30.65, -0.61]];
+  var CATCH_PATH = 'M' + CATCH.map(function (p) { var q = px(p[0], p[1]); return q[0].toFixed(1) + ' ' + q[1].toFixed(1); }).join('L') + 'Z';
+  var VB_UG = '0 0 302 310';
+  function inPoly(lon, lat, poly) {
+    var inside = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      var xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  function inUganda(lon, lat) { return inPoly(lon, lat, UGA_POLY); }
+  function inCatch(lon, lat) { return inPoly(lon, lat, CATCH); }
+  function vbCatch() {
+    var xs = CATCH.map(function (p) { return px(p[0], p[1])[0]; }), ys = CATCH.map(function (p) { return px(p[0], p[1])[1]; });
+    var x0 = Math.min.apply(null, xs) - 12, x1 = Math.max.apply(null, xs) + 12, y0 = Math.min.apply(null, ys) - 12, y1 = Math.max.apply(null, ys) + 12;
+    var w = x1 - x0, h = y1 - y0, side = Math.max(w, h * 302 / 310);
+    var cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hh = side * 310 / 302;
+    return (cx - side / 2).toFixed(1) + ' ' + (cy - hh / 2).toFixed(1) + ' ' + side.toFixed(1) + ' ' + hh.toFixed(1);
+  }
+  function ugandaSvg(o) {
+    o = o || {};
+    var login = o.mode === 'login', vb = o.vb || VB_UG, sc = parseFloat(vb.split(' ')[2]) / 302, id = o.id || 'ug';
+    var land = login ? 'fill="rgba(255,255,255,0.13)" stroke="rgba(255,255,255,0.55)"' : 'fill="#EAF4EE" stroke="#6E9F86"';
+    var out = '<svg viewBox="' + vb + '" width="100%" ' + (o.attrs || '') + ' role="img" aria-label="' + esc(o.label || 'Map of Uganda') + '">' +
+      '<defs><clipPath id="' + id + 'c"><path d="' + UGA_PATH + '"></path></clipPath></defs>' +
+      '<path d="' + UGA_PATH + '" ' + land + ' stroke-width="1.5" vector-effect="non-scaling-stroke"></path>' +
+      '<path d="' + LAKES_PATH + '" fill="' + (login ? 'rgba(255,255,255,0.24)' : '#BFDDF3') + '" clip-path="url(#' + id + 'c)"></path>' +
+      '<path d="' + CATCH_PATH + '" fill="' + (login ? 'rgba(245,184,61,0.6)' : 'rgba(245,184,61,0.22)') + '" stroke="' + (login ? '#F5B83D' : '#C9861A') + '" stroke-width="1.5"' + (login ? '' : ' stroke-dasharray="5 4"') + ' vector-effect="non-scaling-stroke"></path>';
+    if (login) out += '<text x="146" y="196" font-size="11" font-weight="800" fill="#F5B83D" text-anchor="end">Pilot catchment</text>';
+    if (o.towns) TOWNS.forEach(function (t) {
+      var q = px(t[1], t[2]);
+      var tc = login ? 'rgba(255,255,255,0.55)' : '#4B5E57';
+      out += '<circle cx="' + q[0] + '" cy="' + q[1] + '" r="' + 2.4 * sc + '" fill="' + tc + '"></circle><text x="' + (q[0] + 4 * sc) + '" y="' + (q[1] + 3 * sc) + '" font-size="' + 9 * sc + '" fill="' + tc + '">' + t[0] + '</text>';
+    });
+    (o.pins || []).forEach(function (p) {
+      var q = px(p.lon, p.lat);
+      out += '<circle cx="' + q[0] + '" cy="' + q[1] + '" r="' + 5.5 * sc + '" fill="' + p.col + '" stroke="#FFFFFF" stroke-width="2" vector-effect="non-scaling-stroke"><title>' + esc(p.label) + '</title></circle>';
+    });
+    if (o.pin) {
+      var q2 = px(o.pin[0], o.pin[1]);
+      if (o.halo) out += '<circle cx="' + q2[0] + '" cy="' + q2[1] + '" r="' + 14 * sc + '" fill="rgba(29,95,168,0.18)" stroke="#1D5FA8" stroke-width="1" vector-effect="non-scaling-stroke"></circle>';
+      out += '<g transform="translate(' + q2[0] + ' ' + q2[1] + ') scale(' + sc + ')"><path d="M0 0C-2-6-9-9-9-16a9 9 0 0 1 18 0c0 7-7 10-9 16z" fill="#B4342A" stroke="#FFFFFF" stroke-width="1.5"></path><circle cx="0" cy="-16" r="3.2" fill="#FFFFFF"></circle></g>';
+    }
+    return out + '</svg>';
+  }
+
+
+  // ---------- live map: Google Maps when a key is supplied, otherwise Leaflet with Esri satellite imagery ----------
+  // Never commit a key. For the demo pass ?gmaps=YOUR_BROWSER_KEY in the URL; the app reads it from its config.
+  // With no network the drawn outline of Uganda above is used instead (offline fallback).
+  var GMAPS_KEY = qs.get('gmaps') || '';
+  var UG_BOUNDS = [[-1.48, 29.57], [4.23, 35.0]];
+  var CATCH_BOUNDS = [[Math.min.apply(null, CATCH.map(function (p) { return p[1]; })), Math.min.apply(null, CATCH.map(function (p) { return p[0]; }))],
+                      [Math.max.apply(null, CATCH.map(function (p) { return p[1]; })), Math.max.apply(null, CATCH.map(function (p) { return p[0]; }))]];
+  var live = { kind: null, ready: false, maps: {} }, camSeq = 0;
+  var PIN_SVG = '<svg width="34" height="44" viewBox="-17 -40 34 44"><path d="M0 0C-2-6-13-12-13-24a13 13 0 0 1 26 0c0 12-11 18-13 24z" fill="#B4342A" stroke="#FFFFFF" stroke-width="2.5"></path><circle cx="0" cy="-24" r="4.5" fill="#FFFFFF"></circle></svg>';
+  function useLeaflet() {
+    live.maps = {};
+    live.kind = window.L && window.L.map ? 'leaflet' : null; live.ready = !!live.kind;
+  }
+  function liveInit() {
+    if (!GMAPS_KEY) { useLeaflet(); return; }
+    window.__rzMapsReady = function () { live.maps = {}; live.kind = 'google'; live.ready = true; render(); };
+    window.gm_authFailure = function () { useLeaflet(); render(); };   // invalid or restricted key
+    var sc = document.createElement('script');
+    sc.async = true; sc.onerror = function () { useLeaflet(); render(); };
+    sc.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(GMAPS_KEY) + '&callback=__rzMapsReady&loading=async';
+    document.head.appendChild(sc);
+    useLeaflet();   // shown until Google is ready
+  }
+  var LEAF = {
+    create: function (el, o) {
+      var Lf = window.L, it = !!o.interactive;
+      var map = Lf.map(el, { zoomControl: false, attributionControl: false, dragging: it, touchZoom: it, scrollWheelZoom: it, doubleClickZoom: it, boxZoom: false, keyboard: it, zoomSnap: 0.25 });
+      Lf.control.attribution({ position: o.attrPos || 'bottomright', prefix: false }).addTo(map);
+      var sat = Lf.layerGroup([
+        Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics' }),
+        Lf.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Labels &copy; Esri' })]);
+      var street = Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' });
+      var h = { map: map, sat: sat, street: street, over: Lf.layerGroup().addTo(map), type: null, click: null };
+      map.on('click', function (e) { if (h.click) h.click(e.latlng.lng, e.latlng.lat); });
+      return h;
+    },
+    resize: function (h) { h.map.invalidateSize(false); },
+    type: function (h, t) {
+      if (h.type === t) return;
+      h.map.removeLayer(t === 'map' ? h.sat : h.street); (t === 'map' ? h.street : h.sat).addTo(h.map); h.type = t;
+    },
+    fit: function (h, b, pad) { h.map.fitBounds(b, { paddingTopLeft: [pad[3], pad[0]], paddingBottomRight: [pad[1], pad[2]], animate: false }); },
+    center: function (h, ll, z) { h.map.setView(ll, z, { animate: false }); },
+    zoom: function (h, d) { h.map.setZoom(h.map.getZoom() + d); },
+    draw: function (h, o) {
+      var Lf = window.L; h.over.clearLayers();
+      var ug = UGA_POLY.map(function (p) { return [p[1], p[0]]; });
+      if (o.mask) Lf.polygon([[[-30, 0], [-30, 70], [30, 70], [30, 0]], ug], { interactive: false, stroke: false, fillColor: '#06281E', fillOpacity: 0.55 }).addTo(h.over);
+      Lf.polyline(ug.concat([ug[0]]), { interactive: false, color: '#FFFFFF', weight: o.mask ? 2.5 : 1.5, opacity: o.mask ? 0.9 : 0.6 }).addTo(h.over);
+      if (o.catchStyle) Lf.polygon(CATCH.map(function (p) { return [p[1], p[0]]; }), Object.assign({ interactive: false }, o.catchStyle)).addTo(h.over);
+      if (o.catchLabel) Lf.marker([0.98, 32.28], { interactive: false, keyboard: false, icon: Lf.divIcon({ className: 'rz-pin', iconSize: [120, 18], iconAnchor: [120, 9],
+        html: '<div style="text-align:right;font-size:12px;font-weight:800;color:#F5B83D;text-shadow:0 1px 4px rgba(0,0,0,0.8)">Pilot catchment</div>' }) }).addTo(h.over);
+      (o.pins || []).forEach(function (p) {
+        Lf.circleMarker([p.lat, p.lon], { radius: 8, color: '#FFFFFF', weight: 2.5, fillColor: p.col, fillOpacity: 1 }).bindTooltip(p.label).addTo(h.over);
+      });
+      if (o.pin) {
+        if (o.halo) Lf.circle([o.pin[1], o.pin[0]], { radius: o.halo, color: '#1D5FA8', weight: 1, fillColor: '#1D5FA8', fillOpacity: 0.18, interactive: false }).addTo(h.over);
+        var mk = Lf.marker([o.pin[1], o.pin[0]], { draggable: !!o.onDrag, keyboard: false, title: 'Field location',
+          icon: Lf.divIcon({ className: 'rz-pin', html: PIN_SVG, iconSize: [34, 44], iconAnchor: [17, 40] }) }).addTo(h.over);
+        if (o.onDrag) mk.on('dragend', function () { var ll = mk.getLatLng(); o.onDrag(ll.lng, ll.lat); });
+      }
+    }
+  };
+  var GOOG = {
+    create: function (el, o) {
+      var g = window.google.maps, it = !!o.interactive;
+      var map = new g.Map(el, { center: { lat: 1.3, lng: 32.3 }, zoom: 6, mapTypeId: 'hybrid', disableDefaultUI: true, clickableIcons: false,
+                                gestureHandling: it ? 'greedy' : 'none', keyboardShortcuts: it });
+      var h = { map: map, over: [], click: null };
+      map.addListener('click', function (e) { if (h.click) h.click(e.latLng.lng(), e.latLng.lat()); });
+      return h;
+    },
+    resize: function () {},
+    type: function (h, t) { h.map.setMapTypeId(t === 'map' ? 'roadmap' : 'hybrid'); },
+    fit: function (h, b, pad) { h.map.fitBounds({ south: b[0][0], west: b[0][1], north: b[1][0], east: b[1][1] }, { top: pad[0], right: pad[1], bottom: pad[2], left: pad[3] }); },
+    center: function (h, ll, z) { h.map.setCenter({ lat: ll[0], lng: ll[1] }); h.map.setZoom(z); },
+    zoom: function (h, d) { h.map.setZoom(h.map.getZoom() + d); },
+    draw: function (h, o) {
+      var g = window.google.maps;
+      h.over.forEach(function (x) { x.setMap(null); }); h.over = [];
+      var ug = UGA_POLY.map(function (p) { return { lat: p[1], lng: p[0] }; });
+      if (o.mask) h.over.push(new g.Polygon({ map: h.map, clickable: false, paths: [[{ lat: -30, lng: 0 }, { lat: 30, lng: 0 }, { lat: 30, lng: 70 }, { lat: -30, lng: 70 }], ug], strokeWeight: 0, fillColor: '#06281E', fillOpacity: 0.55 }));
+      h.over.push(new g.Polyline({ map: h.map, clickable: false, path: ug.concat([ug[0]]), strokeColor: '#FFFFFF', strokeWeight: o.mask ? 2.5 : 1.5, strokeOpacity: o.mask ? 0.9 : 0.6 }));
+      if (o.catchStyle) h.over.push(new g.Polygon({ map: h.map, clickable: false, paths: CATCH.map(function (p) { return { lat: p[1], lng: p[0] }; }),
+        strokeColor: o.catchStyle.color, strokeWeight: o.catchStyle.weight, fillColor: o.catchStyle.fillColor, fillOpacity: o.catchStyle.fillOpacity }));
+      (o.pins || []).forEach(function (p) {
+        h.over.push(new g.Marker({ map: h.map, position: { lat: p.lat, lng: p.lon }, title: p.label,
+          icon: { path: g.SymbolPath.CIRCLE, scale: 8, fillColor: p.col, fillOpacity: 1, strokeColor: '#FFFFFF', strokeWeight: 2.5 } }));
+      });
+      if (o.pin) {
+        if (o.halo) h.over.push(new g.Circle({ map: h.map, clickable: false, center: { lat: o.pin[1], lng: o.pin[0] }, radius: o.halo,
+          strokeColor: '#1D5FA8', strokeWeight: 1, fillColor: '#1D5FA8', fillOpacity: 0.18 }));
+        var mk = new g.Marker({ map: h.map, position: { lat: o.pin[1], lng: o.pin[0] }, draggable: !!o.onDrag, title: 'Field location' });
+        if (o.onDrag) mk.addListener('dragend', function (e) { o.onDrag(e.latLng.lng(), e.latLng.lat()); });
+        h.over.push(mk);
+      }
+    }
+  };
+  function api() { return live.kind === 'google' ? GOOG : LEAF; }
+  // what each map slot shows
+  function mapSpec(name) {
+    var dashed = { color: '#F5B83D', weight: 2.5, fillColor: '#F5B83D', fillOpacity: 0.16, dashArray: '6 5' };
+    if (name === 'login') return { interactive: false, attrPos: 'bottomright', type: 'sat', cam: 'ug' + app.clientHeight + 'x' + app.clientWidth, fit: UG_BOUNDS, mask: true, pad: loginPad(),
+      catchStyle: { color: '#F5B83D', weight: 2.5, fillColor: '#F5B83D', fillOpacity: 0.45 }, catchLabel: true };
+    if (name === 'ohome') return { interactive: true, type: state.mapType, cam: 'c', fit: CATCH_BOUNDS, pad: [16, 16, 16, 16], catchStyle: dashed, pins: farmerPins() };
+    var L = state.loc, tap = L.method === 'tap', spec = { interactive: true, type: state.mapType, cam: 'p' + L.cam, catchStyle: dashed, pin: L.pin,
+      halo: L.gps ? Math.max(5, Math.min(L.acc || 8, 150)) : 0, pad: [110, 70, 20, 16] };
+    if (tap) { spec.onClick = function (lon, lat) { placePin(lon, lat, false); render(); }; spec.onDrag = spec.onClick; }
+    if (L.view === 'pin' && L.pin) spec.center = [[L.pin[1], L.pin[0]], L.gps ? 17 : 16];
+    else spec.fit = L.view === 'uganda' ? UG_BOUNDS : CATCH_BOUNDS;
+    return spec;
+  }
+  // keep Uganda (and the pilot catchment) above the sign-in card where the screen allows
+  function loginPad() {
+    var hd = app.querySelector('[data-head]'), cd = app.querySelector('[data-card]'), H = app.clientHeight;
+    var top = hd ? hd.offsetTop + hd.offsetHeight + 4 : 160, bottom = cd ? cd.offsetHeight + 40 : 300;
+    if (H - top - bottom < 170) bottom = Math.max(0, H - top - 220);   // small screens: let the card cover the south of the country
+    return [top, 14, bottom, 14];
+  }
+  function mapSlot(name, style, fallback) {
+    return '<div data-map="' + name + '" style="z-index:0;' + style + '">' + (live.ready ? '' : fallback) + '</div>';
+  }
+  function mountMaps() {
+    if (!live.ready) return;
+    var slots = app.querySelectorAll('[data-map]');
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i], name = slot.getAttribute('data-map'), m = live.maps[name], sp = mapSpec(name), A = api();
+      if (name === 'pick') { var sheet = app.querySelector('[data-sheet]'); if (sheet) slot.style.bottom = sheet.offsetHeight + 'px'; }
+      if (!m || m.kind !== live.kind) {
+        var el = document.createElement('div');
+        el.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0';
+        slot.appendChild(el);
+        try { m = live.maps[name] = { el: el, kind: live.kind, h: A.create(el, sp), cam: null }; }
+        catch (err) { live.ready = false; live.kind = null; render(); return; }
+      } else slot.appendChild(m.el);
+      A.resize(m.h);
+      A.type(m.h, sp.type);
+      if (m.cam !== sp.cam) { if (sp.center) A.center(m.h, sp.center[0], sp.center[1]); else A.fit(m.h, sp.fit, sp.pad); m.cam = sp.cam; }
+      m.h.click = sp.onClick || null;
+      A.draw(m.h, sp);
+    }
+  }
+  function zoomPick(d) { var m = live.maps.pick; if (m) api().zoom(m.h, d); }
+
+  // ---------- NARO crop sheet (FAO-56 generic values, 2 Dec 2026) and irrigation methods ----------
+  var CROPS = {
+    Maize: { plant: 'Sown directly', date: 'Sowing date', days: 180, zr: '0.15 → 1.0 m', p: 55 },
+    Beans: { plant: 'Sown directly', date: 'Sowing date', days: 95, zr: '0.15 → 0.6 m', p: 45 },
+    Tomatoes: { plant: 'Transplanted', date: 'Transplanting date', days: 155, zr: '0.20 → 0.7 m', p: 40 },
+    Cabbage: { plant: 'Transplanted', date: 'Transplanting date', days: 165, zr: '0.20 → 0.5 m', p: 45 }
+  };
+  var METHODS = [
+    { k: 'can', n: 'Watering can', e: 0.70 }, { k: 'bottle', n: 'Inverted recycled bottles', e: 0.85 },
+    { k: 'hose', n: 'Drag hose / hosepipe', e: 0.65 }, { k: 'furrow', n: 'Surface or furrow', e: 0.60 },
+    { k: 'drip', n: 'Drip', e: 0.90 }, { k: 'sprinkler', n: 'Sprinkler', e: 0.75 }, { k: 'pivot', n: 'Centre-pivot', e: 0.85 }
+  ];
+  function method(k) { return METHODS.filter(function (m) { return m.k === k; })[0]; }
+  var ACRE_M2 = 4046.86;
+  function nf(x, d) { return Number(x).toLocaleString('en-US', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }); }
+  function half(x) { var v = Math.ceil(x * 2) / 2; return (Math.floor(v) ? nf(Math.floor(v)) : '') + (v % 1 ? '½' : '') || '0'; }
+  function hm(h) { var m = Math.round(h * 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : ''); }
+  function vol(l) { return l < 1000 ? nf(l) + ' L' : nf(l) + ' L (' + nf(l / 1000, 1) + ' m³)'; }
+  // Okello's Plot 2: 0.025 acre of tomatoes at 0.9 × 0.6 m; soil has dried by 14 mm (net need)
+  var PLOT2 = { area: 0.025 * ACRE_M2, net: 14, spacing: 0.9 * 0.6 };
+  function amounts(k) {
+    var m = method(k), a = PLOT2.area, net = PLOT2.net, sp = PLOT2.spacing, gross = net / m.e, v = gross * a, per = net * sp / m.e;
+    var rows = [['When to water', 'Today'], ['Net need', nf(net, 1) + ' mm'], ['Gross need (efficiency ' + Math.round(m.e * 100) + '%)', nf(gross, 1) + ' mm'], ['Total water', vol(v)]];
+    if (k === 'can') rows.push(['Jerrycans (20 L)', half(v / 20) + ' for the plot · ' + half(gross * 10 / 20) + ' per 10 m² bed']);
+    if (k === 'bottle') rows.push(['Water per plant', nf(per, 1) + ' L'], ['Refills of a 1.5 L bottle', Math.ceil(per / 1.5) + ' per plant'], ['Plants', nf(a / sp)]);
+    if (k === 'drip') rows.push(['Water per plant', nf(per, 1) + ' L'], ['Run time (1 emitter × 2 L/h)', hm(per / 2)]);
+    if (k === 'hose') rows.push(['Run time at 20 L/min', hm(v / 20 / 60)]);
+    if (k === 'furrow') rows.push(['Run time at 60 L/min', hm(v / 60 / 60)]);
+    if (k === 'sprinkler') rows.push(['Run time at 8 mm/h', hm(gross / 8)]);
+    if (k === 'pivot') rows.push(['Passes at 15 mm each', String(Math.ceil(gross / 15))]);
+    return rows;
+  }
+
+  // ---------- field location picker (GPS, typed coordinates, tap on map) ----------
+  function resetLoc(who) { state.loc = { who: who, view: 'catch', method: 'gps', pin: null, lat: '', lon: '', err: '', note: '', gps: false, acc: 0, busy: false, cam: ++camSeq }; }
+  function locStatus() {
+    var L = state.loc;
+    if (L.err) return '<div role="alert" style="padding:10px 12px;border-radius:10px;background:#FDE8E6;color:#A11B12;font-size:14px;font-weight:600">' + esc(L.err) + '</div>';
+    if (!L.pin) return '<div style="padding:10px 12px;border-radius:10px;background:#F3F6F5;color:#4B5E57;font-size:14px">No location yet.</div>';
+    var c = L.pin[1].toFixed(5) + ', ' + L.pin[0].toFixed(5) + (L.gps ? ' (±' + Math.round(L.acc || 8) + ' m)' : '');
+    var note = L.note ? '<div style="font-size:12px;color:#4B5E57">' + esc(L.note) + '</div>' : '';
+    return note + (inCatch(L.pin[0], L.pin[1])
+      ? '<div style="padding:10px 12px;border-radius:10px;background:#DDF2E5;color:#0A6136;font-size:14px;font-weight:600">' + c + ' · Inside the pilot catchment. Advice uses NARO soil and station data where available.</div>'
+      : '<div style="padding:10px 12px;border-radius:10px;background:#FFF1D6;color:#7A4600;font-size:14px;font-weight:600">' + c + ' · Outside the pilot catchments. Advice will use global data: low confidence.</div>');
+  }
+  function locField() {
+    var L = state.loc;
+    return '<div style="display:flex;flex-direction:column;gap:8px">' +
+      '<div style="font-size:13px;font-weight:700;color:#4B5E57">Field location</div>' +
+      (L && (L.pin || L.err) ? locStatus() : '') +
+      '<button type="button" data-act="openloc" style="' + BTN_SECOND + 'height:50px;display:flex;align-items:center;justify-content:center;gap:8px">' + icon('pin', C.ink, 18) +
+        (L && L.pin ? 'Change location on the map' : 'Set location on the map') + '</button></div>';
+  }
+  function locateScreen() {
+    var L = state.loc, catchView = L.view !== 'uganda', tap = L.method === 'tap';
+    var seg = function (k, label) {
+      var on = L.method === k;
+      return '<button type="button" data-act="lm:' + k + '" aria-pressed="' + on + '" style="height:40px;border:0;border-radius:10px;background:' + (on ? '#0A5C45' : 'transparent') + ';color:' + (on ? '#FFFFFF' : '#13261F') + ';font-size:14px;font-weight:700">' + label + '</button>';
+    };
+    var floatBtn = 'border:0;border-radius:14px;background:#FFFFFF;box-shadow:0 4px 14px rgba(0,0,0,0.25);color:#13261F;font-weight:700;';
+    var panel = '';
+    if (L.method === 'gps') panel = '<button type="button" data-act="lgps"' + (L.busy ? ' disabled' : '') + ' style="' + BTN_SECOND + 'height:48px;display:flex;align-items:center;justify-content:center;gap:8px">' + icon('pin', C.ink, 18) + (L.busy ? 'Finding your location…' : 'Use my location (GPS)') + '</button>';
+    if (L.method === 'type') panel = '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:8px">' +
+        '<input id="llat" data-loc="lat" inputmode="decimal" aria-label="Latitude" placeholder="Latitude" value="' + esc(L.lat) + '" style="height:48px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 12px;font-size:15px;min-width:0">' +
+        '<input id="llon" data-loc="lon" inputmode="decimal" aria-label="Longitude" placeholder="Longitude" value="' + esc(L.lon) + '" style="height:48px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 12px;font-size:15px;min-width:0">' +
+        '<button type="button" data-act="ltype" style="height:48px;padding:0 14px;border:0;border-radius:12px;background:#E3F1EB;color:#0A5C45;font-size:15px;font-weight:700">Place</button></div>';
+    if (tap) panel = '<div style="font-size:14px;color:#4B5E57;text-align:center;padding:4px 0">' + (live.ready ? 'Zoom in until you can see the field, then tap it. Drag the pin to adjust.' : 'Tap the map where the field is. Zoom to the catchment first for accuracy.') + '</div>';
+    var fallback = '<div style="position:absolute;left:0;right:0;top:118px;bottom:200px">' +
+        ugandaSvg({ id: 'pick', vb: catchView ? vbCatch() : VB_UG, towns: !catchView, pin: L.pin, halo: L.gps, label: 'Map of Uganda for placing the field',
+          attrs: 'height="100%" preserveAspectRatio="xMidYMid meet"' + (tap ? ' data-act="maptap" style="display:block;cursor:crosshair"' : ' style="display:block"') }) + '</div>';
+    var right = '<div style="position:absolute;top:100px;right:12px;display:flex;flex-direction:column;gap:8px;align-items:flex-end">' +
+        (L.view !== 'uganda' ? '<button type="button" data-act="lzoom:uganda" style="' + floatBtn + 'height:40px;padding:0 12px;font-size:13px">All Uganda</button>' : '') +
+        (L.view !== 'catch' ? '<button type="button" data-act="lzoom:catch" style="' + floatBtn + 'height:40px;padding:0 12px;font-size:13px">Catchment</button>' : '') +
+      (live.ready ? '<button type="button" data-act="maptype" style="' + floatBtn + 'height:40px;padding:0 12px;font-size:13px">' + (state.mapType === 'map' ? 'Satellite' : 'Map') + '</button>' +
+        '<div style="' + floatBtn + 'display:flex;flex-direction:column;overflow:hidden">' +
+          '<button type="button" data-act="lz:1" aria-label="Zoom in" style="width:44px;height:44px;border:0;background:#FFFFFF;display:flex;align-items:center;justify-content:center">' + icon('plus', C.ink, 20) + '</button>' +
+          '<button type="button" data-act="lz:-1" aria-label="Zoom out" style="width:44px;height:44px;border:0;border-top:1px solid #DCE5E1;background:#FFFFFF;display:flex;align-items:center;justify-content:center">' + icon('minus', C.ink, 20) + '</button></div>' : '') + '</div>';
+    return '<div style="flex:1;min-height:0;position:relative;overflow:hidden;background:#E8EEEB">' +
+      // background: a real map of Uganda (offline: the drawn outline)
+      mapSlot('pick', 'position:absolute;left:0;right:0;top:0;bottom:0;' + (tap ? 'cursor:crosshair' : ''), fallback) +
+      // overlays
+      '<div style="position:absolute;top:40px;left:12px;right:12px;display:flex;gap:8px;align-items:center;z-index:500">' +
+        '<button type="button" data-act="locback" aria-label="Back" style="' + floatBtn + 'width:48px;height:48px;display:flex;align-items:center;justify-content:center">' + icon('back', C.ink, 22) + '</button>' +
+        '<div style="flex:1;' + floatBtn + 'padding:4px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px">' + seg('gps', 'GPS') + seg('type', 'Type it') + seg('tap', 'Tap map') + '</div></div>' +
+      '<div style="z-index:500;position:relative">' + right + '</div>' +
+      (live.ready ? '' : '<div style="position:absolute;left:12px;bottom:' + (L.pin || L.err ? 236 : 186) + 'px;font-size:10px;color:#4B5E57;background:rgba(255,255,255,0.7);padding:2px 6px;border-radius:6px">Offline map · sample catchment</div>') +
+      '<div data-sheet="1" style="position:absolute;left:0;right:0;bottom:0;z-index:600;background:#FFFFFF;border-radius:22px 22px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,0.15);padding:16px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div style="font-size:16px;font-weight:800">Where is the field?</div><div style="font-size:11px;color:#4B5E57">Dashed line: sample pilot catchment</div></div>' + panel + ((L.pin || L.err) ? locStatus() : '') +
+        '<button type="button" data-act="locdone"' + (L.pin ? '' : ' disabled') + ' style="' + BTN_PRIMARY + 'height:52px;' + (L.pin ? '' : 'opacity:0.45;cursor:default') + '">Use this location</button></div>' +
+    '</div>';
+  }
+  function placePin(lon, lat, gps) {
+    var L = state.loc;
+    if (!inUganda(lon, lat)) { L.err = 'That point is outside Uganda. Latitude should be between -1.5 and 4.3, longitude between 29.5 and 35.1.'; L.pin = null; return; }
+    L.err = ''; L.pin = [lon, lat]; L.gps = !!gps; if (!gps) L.note = ''; L.lat = lat.toFixed(5); L.lon = lon.toFixed(5);
+  }
+
   // ---------- data derived from state ----------
   function derive() {
     var st = state, pct = st.logged ? 88 : 32;
     var hero = st.logged
       ? { chip: 'ENOUGH WATER', c: OK, title: 'Soil water is good', amount: 'Thursday', amountColor: OK.fg, sub: 'Next watering, if no rain comes', water: '#3B82C9' }
-      : { chip: 'WATER TODAY', c: RED, title: 'Your tomatoes need water today', amount: '10 jerrycans', amountColor: C.green, sub: 'per 10 m² bed, or run the pump for 40 min', water: '#E0A33A' };
+      : { chip: 'WATER TODAY', c: RED, title: 'Your tomatoes need water today', amount: '10 jerrycans', amountColor: C.green, sub: 'per 10 m² bed · 101½ for the whole 0.025-acre plot', water: '#E0A33A' };
     hero.pct = pct; hero.waterH = Math.round(90 * pct / 100); hero.waterY = 112 - hero.waterH;
 
     var plan = [
@@ -128,60 +437,72 @@
       ['Sun', '', 2, ['WATER', RED, '10 jerrycans per bed']],
       ['Mon', '', 14, ['RAIN', BLUE, 'Rain will water it']]
     ];
-    var activity = [
+    var activity = st.rains.map(function (r) { return ['R', BLUE, 'You reported rain', (r.day === 'Today' ? 'Just now' : 'Yesterday (reported now)') + (r.via === 'USSD' ? ' · by USSD' : ''), r.mm + ' mm']; }).concat([
       st.logged ? ['W', BLUE, 'You watered', 'Just now', st.unit === 'jc' ? st.jc + ' jc' : st.min + ' min'] : null,
-      ['R', BLUE, 'Rain recorded', 'Yesterday', '3 mm'],
+      ['R', BLUE, 'You reported rain', 'Yesterday', '3 mm'],
       ['W', BLUE, 'You watered', '3 days ago', '8 jc'],
       ['S', { bg: '#E3F1EB', fg: C.green }, 'SMS advice sent', '3 days ago', 'Water today']
-    ].filter(Boolean).slice(0, 3);
+    ]).filter(Boolean).slice(0, 4);
     var alerts = [
-      st.logged ? null : ['WATER TODAY', RED, 'Today 06:05', 'Okello: Tomatoes at Plot 2 need water today. Give 10 jerrycans per 10 m2 bed or run pump 40 min. Dial *XXX# to confirm.'],
+      st.logged ? null : ['WATER TODAY', RED, 'Today 06:05', 'Okello: Tomatoes at Plot 2 need water today. Give 10 jerrycans per 10 m2 bed (101.5 for the plot). Dial *XXX# to confirm.'],
       ['DRY SPELL', AMBER, 'Today 06:05', 'DRY SPELL WARNING: little rain expected Thu to next Tue. Your tomatoes will need about 2 waterings. Dial *XXX#.'],
       ['RAIN EXPECTED', BLUE, 'Last week', 'Okello: Rain of about 14 mm expected Monday. No need to water Plot 1 now. Dial *XXX# for details.'],
       ['WATER SOON', AMBER, 'Last week', 'Okello: Maize at Plot 1 will need water by Friday. Plan 8 jerrycans per 10 m2 bed. Dial *XXX# for 7-day plan.']
     ].filter(Boolean);
     var fields = [
-      ['Plot 2', 'Tomatoes · Day 46', pct, st.logged ? ['ENOUGH', OK] : ['WATER TODAY', RED], st.logged ? 'next watering Thursday' : 'water today', st.logged ? '#3B82C9' : '#E0A33A'],
-      ['Plot 1', 'Maize · Day 30', 64, ['SOON', AMBER], 'water by Friday', '#3B82C9'],
-      ['Garden beds', 'Cabbage · Day 12', 81, ['ENOUGH', OK], 'no action this week', '#3B82C9']
+      ['Plot 2', 'Tomatoes · Day 46 · 0.025 acre · watering can', pct, st.logged ? ['ENOUGH', OK] : ['WATER TODAY', RED], st.logged ? 'next watering Thursday' : 'water today', st.logged ? '#3B82C9' : '#E0A33A'],
+      ['Plot 1', 'Maize · Day 30 · 0.5 acre · drip', 64, ['SOON', AMBER], 'water by Friday', '#3B82C9'],
+      ['Garden beds', 'Cabbage · Day 12 · 0.01 acre · bottles', 81, ['ENOUGH', OK], 'no action this week', '#3B82C9']
     ];
+    st.newFields.forEach(function (f) { fields.push(f); });
     return { hero: hero, plan: plan, activity: activity, alerts: alerts, fields: fields };
   }
 
   // ---------- screens ----------
-  function login() {
+  function login(who) {
+    var off = who === 'officer', ph = off ? state.off.phone : state.phone;
     var langs = ['English', 'Luganda', 'Runyankole'].map(function (n) { return pill(n, state.lang === n, 'lang:' + n); }).join('');
-    return '<div style="flex:1;display:flex;flex-direction:column;background:#0A5C45;overflow-y:auto">' +
-      '<div style="padding:64px 28px 36px;display:flex;flex-direction:column;gap:16px;color:#FFFFFF">' +
-        '<div style="width:64px;height:64px;border-radius:18px;background:#FFFFFF;display:flex;align-items:center;justify-content:center">' + icon('drop', C.green, 38) + '</div>' +
-        '<div style="font-size:30px;font-weight:800;letter-spacing:-0.5px;line-height:1.15">Root-Zone Water</div>' +
-        '<div style="font-size:17px;line-height:1.45;color:#D7EDE4">Know when to water your crops, and how much.</div>' +
-      '</div>' +
-      '<div style="flex:1;background:#FFFFFF;border-radius:28px 28px 0 0;padding:32px 24px 28px;display:flex;flex-direction:column;gap:18px">' +
-        '<div style="font-size:22px;font-weight:700">Sign in</div>' +
-        '<label for="phone" style="font-size:14px;font-weight:600;color:#4B5E57">Your phone number</label>' +
-        '<div style="display:flex;align-items:center;border:1.5px solid #B9CBC4;border-radius:14px;height:56px;overflow:hidden">' +
-          '<div style="padding:0 14px;height:100%;display:flex;align-items:center;background:#F3F6F5;font-weight:600;font-size:16px;border-right:1.5px solid #B9CBC4">+256</div>' +
-          '<input id="phone" type="tel" inputmode="tel" value="' + esc(state.phone) + '" style="flex:1;border:0;outline:none;font-size:18px;padding:0 14px;color:#13261F;min-width:0;background:transparent">' +
+    return '<div style="flex:1;min-height:0;position:relative;display:flex;flex-direction:column;background:#0A5C45;overflow:hidden">' +
+      // background: the map of Uganda fills the screen
+      mapSlot('login', 'position:absolute;inset:0;pointer-events:none', '<div aria-hidden="true" style="position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:112px">' +
+        '<div style="width:98%;max-width:460px;flex-shrink:0">' + ugandaSvg({ id: 'login', mode: 'login', label: 'Map of Uganda with the pilot catchment' }) + '</div></div>') +
+      (live.ready ? '<div aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;z-index:400;background:linear-gradient(180deg,rgba(6,50,37,0.72) 0%,rgba(6,50,37,0.15) 38%,rgba(6,50,37,0) 60%)"></div>' : '') +
+      // overlay: everything else
+      '<div style="position:relative;z-index:500;flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column">' +
+        '<div data-head="1" style="flex-shrink:0;padding:52px 24px 12px;display:flex;flex-direction:column;gap:10px;color:#FFFFFF">' +
+          '<div style="display:flex;align-items:center;gap:12px">' +
+            '<div style="width:48px;height:48px;flex-shrink:0;border-radius:14px;background:#FFFFFF;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,0.2)">' + icon('drop', C.green, 30) + '</div>' +
+            '<div style="font-size:30px;font-weight:800;letter-spacing:-0.4px;line-height:1.1;text-shadow:0 2px 10px rgba(0,0,0,0.35)">Root-Zone Water</div></div>' +
+          '<div style="font-size:17px;line-height:1.4;color:#E6F4EE;text-shadow:0 1px 8px rgba(0,0,0,0.45)">' + (off ? 'Extension officer app' : 'Know when to water your crops, and how much.') + '</div>' +
         '</div>' +
-        '<div style="font-size:14px;line-height:1.5;color:#4B5E57">We send a one-time code by SMS. You only sign in once on this phone.</div>' +
-        '<button type="button" data-act="go:otp" style="' + BTN_PRIMARY + '">Continue</button>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap">' + langs + '</div>' +
-        '<div style="margin-top:auto;padding:14px 16px;border-radius:14px;background:#F3F6F5;font-size:14px;line-height:1.5;color:#4B5E57">No smartphone? You still get advice by SMS. Dial <strong style="color:#13261F">*XXX#</strong> on any phone.</div>' +
-      '</div></div>';
+        '<div style="flex:1 0 24px"></div>' +
+        '<div data-card="1" style="flex-shrink:0;margin:0 12px ' + (live.ready ? 30 : 12) + 'px;background:rgba(255,255,255,0.9);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);border-radius:24px;padding:22px 18px 18px;display:flex;flex-direction:column;gap:14px;box-shadow:0 12px 32px rgba(0,0,0,0.25)">' +
+          '<div style="font-size:22px;font-weight:700">' + (off ? 'Officer sign-in' : 'Sign in') + '</div>' +
+          '<label for="phone" style="font-size:14px;font-weight:600;color:#4B5E57;margin-bottom:-6px">' + (off ? 'Phone number registered with NARO' : 'Your phone number') + '</label>' +
+          '<div style="display:flex;align-items:center;border:1.5px solid #B9CBC4;border-radius:14px;height:56px;overflow:hidden;background:#FFFFFF">' +
+            '<div style="padding:0 14px;height:100%;display:flex;align-items:center;background:#F3F6F5;font-weight:600;font-size:16px;border-right:1.5px solid #B9CBC4">+256</div>' +
+            '<input id="phone" data-who="' + (off ? 'officer' : 'farmer') + '" type="tel" inputmode="tel" value="' + esc(ph) + '" style="flex:1;border:0;outline:none;font-size:18px;padding:0 14px;color:#13261F;min-width:0;background:transparent">' +
+          '</div>' +
+          '<div style="font-size:14px;line-height:1.5;color:#4B5E57">We send a one-time code by SMS. You only sign in once on this phone.</div>' +
+          '<button type="button" data-act="' + (off ? 'o:ootp' : 'go:otp') + '" style="' + BTN_PRIMARY + '">Continue</button>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' + langs + '</div>' +
+          (off ? '<div style="padding:12px 14px;border-radius:14px;background:#F3F6F5;font-size:14px;line-height:1.5;color:#4B5E57">Not registered yet? Ask the NARO pilot coordinator to add your number.</div>'
+               : '<div style="padding:12px 14px;border-radius:14px;background:#F3F6F5;font-size:14px;line-height:1.5;color:#4B5E57">No smartphone? You still get advice by SMS. Dial <strong style="color:#13261F">*XXX#</strong> on any phone.</div>') +
+        '</div></div></div>';
   }
 
-  function otp() {
+  function otp(who) {
+    var off = who === 'officer';
     var boxes = ['4', '8', '2', '9', '1', '5'].map(function (d) {
       return '<div style="flex:1;height:60px;border-radius:14px;border:1.5px solid #0A5C45;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700">' + d + '</div>';
     }).join('');
     return '<div style="flex:1;display:flex;flex-direction:column;background:#FFFFFF;padding:24px 24px 28px;gap:20px">' +
-      '<button type="button" data-act="go:login" aria-label="Back" style="width:44px;height:44px;border-radius:22px;border:0;background:#F3F6F5;display:flex;align-items:center;justify-content:center;margin-top:24px">' + icon('back', C.ink, 22) + '</button>' +
+      '<button type="button" data-act="' + (off ? 'o:ologin' : 'go:login') + '" aria-label="Back" style="width:44px;height:44px;border-radius:22px;border:0;background:#F3F6F5;display:flex;align-items:center;justify-content:center;margin-top:24px">' + icon('back', C.ink, 22) + '</button>' +
       '<div style="font-size:26px;font-weight:800;letter-spacing:-0.4px">Enter the code</div>' +
-      '<div style="font-size:16px;line-height:1.5;color:#4B5E57">We sent a 6-digit code by SMS to <strong style="color:#13261F">+256 ' + esc(state.phone) + '</strong></div>' +
+      '<div style="font-size:16px;line-height:1.5;color:#4B5E57">We sent a 6-digit code by SMS to <strong style="color:#13261F">+256 ' + esc(off ? state.off.phone : state.phone) + '</strong></div>' +
       '<div style="display:flex;gap:10px">' + boxes + '</div>' +
       '<div style="font-size:14px;color:#4B5E57">Didn’t get it? Resend in 0:42</div>' +
-      '<button type="button" data-act="go:home" style="margin-top:auto;' + BTN_PRIMARY + '">Verify and continue</button>' +
+      '<button type="button" data-act="' + (off ? 'o:ohome' : 'go:home') + '" style="margin-top:auto;' + BTN_PRIMARY + '">Verify and continue</button>' +
     '</div>';
   }
 
@@ -197,7 +518,7 @@
 
   function tile(label, ic, bg, stroke, act) {
     var inner = '<span style="width:44px;height:44px;border-radius:14px;background:' + bg + ';display:flex;align-items:center;justify-content:center">' + icon(ic, stroke, 22) + '</span>' + label;
-    var st = 'display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 4px;border:0;border-radius:16px;background:#FFFFFF;font-size:12px;font-weight:600;color:#13261F;text-decoration:none';
+    var st = 'display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 2px;border:0;border-radius:16px;background:#FFFFFF;font-size:12px;font-weight:600;line-height:1.2;text-align:center;color:#13261F;text-decoration:none';
     return act.indexOf('tel:') === 0 ? '<a href="' + act + '" style="' + st + '">' + inner + '</a>' : '<button type="button" data-act="' + act + '" style="' + st + '">' + inner + '</button>';
   }
 
@@ -226,15 +547,18 @@
             '<div style="font-size:19px;font-weight:800;line-height:1.25">' + esc(h.title) + '</div>' +
             '<div style="font-size:34px;font-weight:800;color:' + h.amountColor + ';letter-spacing:-0.8px;line-height:1.1">' + esc(h.amount) + '</div>' +
             '<div style="font-size:14px;color:#4B5E57;line-height:1.4">' + esc(h.sub) + '</div></div></div>' +
-        (state.logged ? '' : '<div style="display:flex;gap:10px"><button type="button" data-act="go:log" style="flex:1;' + BTN_PRIMARY + 'height:52px;font-size:16px">I watered</button><button type="button" data-act="go:plan" style="flex:1;' + BTN_SECOND + '">See plan</button></div>') +
+        '<button type="button" data-act="go:why" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;border:0;background:#F3F6F5;color:#13261F;text-align:left">' +
+          '<span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:13px;font-weight:800">Moderate confidence</span><span style="font-size:12px;color:#4B5E57">Local + global data</span></span>' +
+          '<span style="font-size:13px;font-weight:700;color:#0A5C45">Why this amount?</span></button>' +
+        (state.logged ? '' : '<div style="display:flex;gap:10px"><button type="button" data-act="logkind:water" style="flex:1;' + BTN_PRIMARY + 'height:52px;font-size:16px">I watered</button><button type="button" data-act="go:plan" style="flex:1;' + BTN_SECOND + '">See plan</button></div>') +
         '<div style="font-size:12px;color:#4B5E57">Dashed line: water level at which your crop starts to suffer.</div>' +
       '</div>' +
       '<button type="button" data-act="go:plan" style="margin:16px 16px 0;text-align:left;display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:18px;border:1.5px solid #F2C877;background:#FFF6E3">' + icon('sun', '#8A5300', 26) +
         '<div style="display:flex;flex-direction:column;gap:4px"><div style="font-size:15px;font-weight:800;color:#6B4000">Dry spell likely, Thu to next Tue</div>' +
         '<div style="font-size:14px;color:#6B4000;line-height:1.4">Little rain expected for 6 days. Plan about 2 waterings. Tap for the 7-day plan.</div></div></button>' +
       '<div style="padding:22px 16px 0;font-size:16px;font-weight:800">Quick actions</div>' +
-      '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:12px 16px 0">' +
-        tile('7-day plan', 'cal', '#E3F1EB', C.green, 'go:plan') + tile('Log water', 'dropPlus', '#E3EEF9', '#1D5FA8', 'go:log') +
+      '<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:12px 12px 0">' +
+        tile('7-day plan', 'cal', '#E3F1EB', C.green, 'go:plan') + tile('Log water', 'dropPlus', '#E3EEF9', '#1D5FA8', 'logkind:water') + tile('Log rain', 'cloud', '#E3EEF9', '#1D5FA8', 'logkind:rain') +
         tile('My fields', 'field', '#E3F1EB', C.green, 'go:fields') + tile('Call officer', 'phone', '#FDEDE4', '#A3410F', 'tel:+256000000000') +
       '</div>' +
       '<div style="padding:22px 16px 0;font-size:16px;font-weight:800">Recent activity</div>' +
@@ -259,28 +583,91 @@
         '<div style="display:flex;justify-content:space-between;align-items:baseline"><div style="font-size:15px;font-weight:800">Forecast rain</div><div style="font-size:13px;color:#4B5E57">mm per day</div></div>' +
         '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:end;height:120px">' + bars + '</div></div>' +
       '<div style="background:#FFFFFF;border-radius:20px;padding:4px 16px">' + rows + '</div>' +
-      '<div style="font-size:13px;line-height:1.5;color:#4B5E57;padding:0 4px">The plan updates every morning at 06:00 and whenever you log watering.</div></div>';
+      '<div style="font-size:13px;line-height:1.5;color:#4B5E57;padding:0 4px">The plan updates every morning at 06:00 and whenever you log watering or rain.</div></div>';
   }
 
   function logScreen() {
-    var jc = state.unit === 'jc', litres = state.jc * 20;
-    var note = jc ? litres + ' litres = ' + Math.round(litres / 10) + ' mm on your 10 m² bed' : 'About ' + state.min * 5 + ' litres at your pump’s flow rate';
+    var rain = state.logKind === 'rain';
     var seg = function (on) { return 'height:44px;border:0;border-radius:10px;background:' + (on ? '#FFFFFF' : 'transparent') + ';box-shadow:' + (on ? '0 1px 4px rgba(0,0,0,0.12)' : 'none') + ';color:#13261F;font-size:15px;font-weight:700'; };
-    return '<div class="scroll" style="padding:46px 16px 20px;gap:16px">' + pageTitle('Log watering', 'Plot 2 · Tomatoes · 10 m² bed') +
-      '<div style="background:#FFFFFF;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:18px">' +
-        '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:5px;background:#EEF3F1;border-radius:14px">' +
-          '<button type="button" data-act="unit:jc" aria-pressed="' + jc + '" style="' + seg(jc) + '">Jerrycans</button>' +
-          '<button type="button" data-act="unit:min" aria-pressed="' + !jc + '" style="' + seg(!jc) + '">Pump minutes</button></div>' +
-        '<div style="display:flex;align-items:center;justify-content:space-between">' +
-          '<button type="button" data-act="dec" aria-label="Less" style="width:64px;height:64px;border-radius:32px;border:1.5px solid #B9CBC4;background:#FFFFFF;display:flex;align-items:center;justify-content:center">' + icon('minus', C.ink, 26) + '</button>' +
-          '<div style="display:flex;flex-direction:column;align-items:center"><div style="font-size:56px;font-weight:800;letter-spacing:-1.5px;line-height:1">' + (jc ? state.jc : state.min) + '</div>' +
-          '<div style="font-size:15px;color:#4B5E57;font-weight:600">' + (jc ? 'jerrycans (20 L each)' : 'minutes of pumping') + '</div></div>' +
-          '<button type="button" data-act="inc" aria-label="More" style="width:64px;height:64px;border-radius:32px;border:0;background:#0A5C45;display:flex;align-items:center;justify-content:center">' + icon('plus', '#FFFFFF', 26) + '</button></div>' +
-        '<div style="padding:12px 14px;border-radius:12px;background:#E3EEF9;color:#154A85;font-size:14px;font-weight:600;text-align:center">' + note + '</div>' +
-        '<div style="display:flex;gap:8px">' + pill('Today', state.day === 'Today', 'day:Today') + pill('Yesterday', state.day === 'Yesterday', 'day:Yesterday') + '</div>' +
-      '</div>' +
-      '<button type="button" data-act="save" style="' + BTN_PRIMARY + '">Save</button>' +
+    var stepper = function (val, unitLabel) {
+      return '<div style="display:flex;align-items:center;justify-content:space-between">' +
+        '<button type="button" data-act="dec" aria-label="Less" style="width:64px;height:64px;border-radius:32px;border:1.5px solid #B9CBC4;background:#FFFFFF;display:flex;align-items:center;justify-content:center">' + icon('minus', C.ink, 26) + '</button>' +
+        '<div style="display:flex;flex-direction:column;align-items:center"><div style="font-size:56px;font-weight:800;letter-spacing:-1px;line-height:1">' + val + '</div>' +
+        '<div style="font-size:15px;color:#4B5E57;font-weight:600">' + unitLabel + '</div></div>' +
+        '<button type="button" data-act="inc" aria-label="More" style="width:64px;height:64px;border-radius:32px;border:0;background:#0A5C45;display:flex;align-items:center;justify-content:center">' + icon('plus', '#FFFFFF', 26) + '</button></div>';
+    };
+    var kind = '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:5px;background:#EEF3F1;border-radius:14px">' +
+      '<button type="button" data-act="kind:water" aria-pressed="' + !rain + '" style="' + seg(!rain) + '">I watered</button>' +
+      '<button type="button" data-act="kind:rain" aria-pressed="' + rain + '" style="' + seg(rain) + '">It rained</button></div>';
+    var body;
+    if (rain) {
+      var mm = state.rainMm, high = mm > 100;
+      body = '<div style="background:#FFFFFF;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:18px">' +
+          '<div style="display:flex;gap:12px;align-items:flex-start">' + icon('cloud', '#1D5FA8', 26) +
+            '<div style="font-size:14px;line-height:1.45;color:#4B5E57">Read your rain gauge in the morning, then empty it. Enter the level in millimetres (mm).</div></div>' +
+          stepper(mm, 'mm in the rain gauge') +
+          (high ? '<div role="alert" style="padding:10px 12px;border-radius:10px;background:#FFF1D6;color:#7A4600;font-size:14px;font-weight:600">That is very heavy rain. Please check the gauge. Your officer will confirm it before it is used.</div>' : '') +
+          '<div style="font-size:13px;font-weight:700;color:#4B5E57">Rain fell</div>' +
+          '<div style="display:flex;gap:8px">' + pill('Last night / today', state.rainDay === 'Today', 'rday:Today') + pill('Yesterday', state.rainDay === 'Yesterday', 'rday:Yesterday') + '</div>' +
+        '</div>' +
+        '<button type="button" data-act="rainsave" style="' + BTN_PRIMARY + '">Save rain</button>' +
+        '<div style="font-size:13px;line-height:1.5;color:#4B5E57;text-align:center;padding:0 8px">No rain gauge? You do not need to report rain. Advice uses satellite rain for your area. Ask your officer about a gauge.</div>';
+    } else {
+      var jc = state.unit === 'jc', litres = state.jc * 20;
+      var note = jc ? litres + ' litres = ' + Math.round(litres / 10) + ' mm on your 10 m² bed' : 'About ' + state.min * 5 + ' litres at your pump’s flow rate';
+      body = '<div style="background:#FFFFFF;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:18px">' +
+          '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:5px;background:#EEF3F1;border-radius:14px">' +
+            '<button type="button" data-act="unit:jc" aria-pressed="' + jc + '" style="' + seg(jc) + '">Jerrycans</button>' +
+            '<button type="button" data-act="unit:min" aria-pressed="' + !jc + '" style="' + seg(!jc) + '">Pump minutes</button></div>' +
+          stepper(jc ? state.jc : state.min, jc ? 'jerrycans (20 L each)' : 'minutes of pumping') +
+          '<div style="padding:12px 14px;border-radius:12px;background:#E3EEF9;color:#154A85;font-size:14px;font-weight:600;text-align:center">' + note + '</div>' +
+          '<div style="display:flex;gap:8px">' + pill('Today', state.day === 'Today', 'day:Today') + pill('Yesterday', state.day === 'Yesterday', 'day:Yesterday') + '</div>' +
+        '</div>' +
+        '<button type="button" data-act="save" style="' + BTN_PRIMARY + '">Save</button>';
+    }
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:16px">' + pageTitle(rain ? 'Report rain' : 'Log watering', rain ? 'Plot 2 · your rain gauge' : 'Plot 2 · Tomatoes · 10 m² bed') + kind + body +
       '<div style="display:flex;gap:8px;align-items:center;justify-content:center;font-size:13px;color:#4B5E57;text-align:center">' + icon('cloud', C.muted, 16) + 'Works offline: saved on your phone, sent when you have signal.</div></div>';
+  }
+
+
+  function whyScreen() {
+    var rows = amounts(state.why).map(function (r, i, a) {
+      return '<div style="display:flex;justify-content:space-between;gap:12px;padding:12px 0;' + (i < a.length - 1 ? 'border-bottom:1px solid #E6EDEA' : '') + '"><div style="font-size:14px;color:#4B5E57">' + esc(r[0]) + '</div><div style="font-size:15px;font-weight:700;text-align:right">' + esc(r[1]) + '</div></div>';
+    }).join('');
+    var opts = METHODS.map(function (m) { return '<option value="' + m.k + '"' + (state.why === m.k ? ' selected' : '') + '>' + m.n + '</option>'; }).join('');
+    var basis = [['Soil', 'NARO sample, same soil unit, 3 km away', 'LOCAL', OK], ['Rain', 'CHIRPS satellite (no gauge within 5 km)', 'GLOBAL', AMBER],
+                 ['Weather (ET0)', 'NARO station, 6 km away', 'LOCAL', OK], ['Crop', 'NARO crop sheet: tomato, transplanted, day 46', 'NARO', OK]].map(function (b, i, a) {
+      return '<div style="display:flex;align-items:center;gap:10px;padding:11px 0;' + (i < a.length - 1 ? 'border-bottom:1px solid #E6EDEA' : '') + '"><div style="flex:1;display:flex;flex-direction:column;gap:2px"><div style="font-size:14px;font-weight:700">' + b[0] + '</div><div style="font-size:12px;color:#4B5E57">' + esc(b[1]) + '</div></div>' + chip(b[2], b[3], 11) + '</div>';
+    }).join('');
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('Why this amount?', 'Plot 2 · Tomatoes · 0.025 acre · 0.9 × 0.6 m spacing') +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:10px">' +
+        '<label for="whymethod" style="font-size:13px;font-weight:700;color:#4B5E57">Watering method</label>' +
+        '<select id="whymethod" data-why="1" style="height:48px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 10px;font-size:15px;background:#FFFFFF;color:#13261F">' + opts + '</select>' +
+        '<div>' + rows + '</div>' +
+        (state.why === 'pivot' ? '<div style="font-size:12px;color:#4B5E57">Centre-pivots suit large fields; shown here for comparison.</div>' : '') + '</div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:4px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:15px;font-weight:800">Based on</div>' + chip('MODERATE CONFIDENCE', BLUE, 11) + '</div>' + basis +
+        '<div style="font-size:12px;line-height:1.5;color:#4B5E57;padding-top:8px">High confidence needs local soil and local weather in a catchment checked against NARO sensors. Fields outside the pilot catchments use global data only and show low confidence.</div></div>' +
+      '<div style="font-size:12px;line-height:1.5;color:#4B5E57;padding:0 4px">Efficiencies are proposed defaults for NARO to confirm. Try other methods to compare.</div></div>';
+  }
+
+  function addFieldScreen() {
+    var af = state.af, cp = CROPS[af.crop], m = method(af.method);
+    var opts = METHODS.map(function (x) { return '<option value="' + x.k + '"' + (af.method === x.k ? ' selected' : '') + '>' + x.n + '</option>'; }).join('');
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('Add a field', 'Place it on the map, then tell us the crop and how you water') +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px">' + locField() + '</div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px">' +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57">Crop</div>' + '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          ['Maize', 'Beans', 'Tomatoes', 'Cabbage'].map(function (c) { return pill(c, af.crop === c, 'afcrop:' + c); }).join('') + '</div>' +
+        field('afdate', cp.date, form.afdate, 'date') +
+        field('afsize', 'Field size (acres)', af.size, 'number', 'inputmode="decimal" step="0.005" min="0.0025"') + '</div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px">' +
+        '<label for="afmethod" style="font-size:13px;font-weight:700;color:#4B5E57">How do you water this field?</label>' +
+        '<select id="afmethod" data-afmethod="1" style="height:50px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 10px;font-size:16px;background:#FFFFFF;color:#13261F">' + opts + '</select>' +
+        methodInputs(af, 'a_', 'afpick') +
+        '<div style="font-size:12px;color:#4B5E57">Advice will be given in ' + ({ can: 'jerrycans or cans', bottle: 'bottle refills per plant', hose: 'minutes of hose', furrow: 'minutes of flow', drip: 'hours of drip', sprinkler: 'hours of sprinkling', pivot: 'pivot passes' })[af.method] + '. Efficiency ' + Math.round(m.e * 100) + '%.</div></div>' +
+      '<button type="button" data-act="afsave" style="' + BTN_PRIMARY + '">Save field</button>' +
+      '<div style="font-size:13px;line-height:1.5;color:#4B5E57;text-align:center">Your extension officer confirms the soil on the next visit.</div></div>';
   }
 
   function alertsScreen(d) {
@@ -300,6 +687,7 @@
         '<div style="font-size:13px;color:#4B5E57">Soil water ' + f[2] + '% full · ' + f[4] + '</div></button>';
     }).join('');
     return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('My fields', 'Soil water in each field this morning') + cards +
+      '<button type="button" data-act="addfield" style="' + BTN_SECOND + 'display:flex;align-items:center;justify-content:center;gap:8px">' + icon('plus', C.ink, 18) + 'Add a field on the map</button>' +
       '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;align-items:center;gap:14px">' +
         '<span style="width:48px;height:48px;border-radius:24px;background:#E3F1EB;display:flex;align-items:center;justify-content:center;font-weight:800;color:#0A5C45">GA</span>' +
         '<div style="flex:1;display:flex;flex-direction:column;gap:2px"><div style="font-size:15px;font-weight:700">Grace Atim</div><div style="font-size:13px;color:#4B5E57">Your extension officer · adds new fields</div></div>' +
@@ -327,7 +715,7 @@
     };
     return '<nav aria-label="Main" style="height:calc(76px + env(safe-area-inset-bottom));flex-shrink:0;background:#FFFFFF;border-top:1px solid #DCE5E1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:start;padding:8px 6px env(safe-area-inset-bottom)">' +
       item('home', 'Home', 'home') + item('plan', 'Plan', 'cal') +
-      '<button type="button" data-act="go:log" aria-label="Log watering" style="height:60px;border:0;background:none;display:flex;align-items:center;justify-content:center"><span style="width:56px;height:56px;border-radius:28px;background:#0A5C45;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(10,92,69,0.35)">' + icon('plus', '#FFFFFF', 28) + '</span></button>' +
+      '<button type="button" data-act="go:log" aria-label="Log watering or rain" style="height:60px;border:0;background:none;display:flex;align-items:center;justify-content:center"><span style="width:56px;height:56px;border-radius:28px;background:#0A5C45;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(10,92,69,0.35)">' + icon('plus', '#FFFFFF', 28) + '</span></button>' +
       item('alerts', 'Alerts', 'bell') + item('more', 'More', 'user') + '</nav>';
   }
 
@@ -353,19 +741,20 @@
   function smsList() {
     var list = state.fp.extraSms.slice().reverse();
     list.push(state.logged ? 'NARO-WATER: Okello, soil water at Plot 2 is good. Next watering Thursday if no rain comes.'
-      : 'NARO-WATER: Okello: Tomatoes at Plot 2 need water today. Give 10 jerrycans per 10 m2 bed or run pump 40 min. Dial *XXX# to confirm.');
+      : 'NARO-WATER: Okello: Tomatoes at Plot 2 need water today. Give 10 jerrycans per 10 m2 bed (101.5 for the plot). Dial *XXX# to confirm.');
     list.push('NARO-WATER: DRY SPELL WARNING: little rain expected Thu to next Tue. Your tomatoes will need about 2 waterings. Dial *XXX#.');
     return list;
   }
   function ussdText(node) {
     var u = state.fp.unit === 'jc' ? 'jerrycans' : 'pump minutes';
     return {
-      main: 'Root-Zone Water\n1. Today’s advice\n2. Next 7 days\n3. I watered today\n4. My fields\n5. Language\n6. Call my officer',
-      today: (state.logged ? 'Plot 2 Tomatoes: soil water is good. Next watering Thursday.' : 'Plot 2 Tomatoes: WATER TODAY. Give 10 jerrycans per 10 m2 bed or pump 40 min.') + '\n0. Back',
+      main: 'Root-Zone Water\n1. Today’s advice\n2. Next 7 days\n3. I watered today\n4. My fields\n5. Report rain\n6. Language\n7. Call my officer',
+      today: (state.logged ? 'Plot 2 Tomatoes: soil water is good. Next watering Thursday.' : 'Plot 2 Tomatoes: WATER TODAY. Give 10 jerrycans per 10 m2 bed (101.5 for the plot).') + '\nConfidence: moderate\n0. Back',
       week: 'Next 7 days, Plot 2:\nTue ' + (state.logged ? 'done' : 'WATER') + '\nWed-Fri ok\nSat soon\nSun WATER\nMon rain 14 mm\n0. Back',
       log1: 'How did you water?\n1. Jerrycans\n2. Pump minutes\n0. Back',
       log2: 'Enter number of ' + u + ':',
       fields: 'My fields:\n1. Plot 2 Tomatoes - ' + (state.logged ? 'enough' : 'WATER TODAY') + '\n2. Plot 1 Maize - soon\n3. Garden beds - enough\n0. Back',
+      rain: 'Report rain\nEnter mm in your rain gauge this morning:',
       lang: 'Choose language:\n1. English\n2. Luganda\n3. Runyankole\n0. Back',
       invalid: 'Invalid choice.\n0. Back'
     }[node];
@@ -374,8 +763,8 @@
     var fp = state.fp, v = fp.buf.trim(), n = fp.node;
     fp.buf = '';
     if (n === 'main') {
-      var map = { '1': 'today', '2': 'week', '3': 'log1', '4': 'fields', '5': 'lang' };
-      if (v === '6') { fp.view = 'end'; fp.endText = 'Grace Atim, your extension officer, will call you today.'; }
+      var map = { '1': 'today', '2': 'week', '3': 'log1', '4': 'fields', '5': 'rain', '6': 'lang' };
+      if (v === '7') { fp.view = 'end'; fp.endText = 'Grace Atim, your extension officer, will call you today.'; }
       else fp.node = map[v] || 'invalid';
     } else if (n === 'log1') {
       if (v === '1' || v === '2') { fp.unit = v === '1' ? 'jc' : 'min'; fp.node = 'log2'; }
@@ -388,6 +777,14 @@
         state.logged = true; state.unit = fp.unit; if (fp.unit === 'jc') state.jc = q; else state.min = q;
         fp.view = 'end'; fp.endText = 'Saved: ' + label + ' on Plot 2. Your soil water is topped up. Thank you.';
         fp.extraSms.push('NARO-WATER: Thank you Okello. ' + label + ' recorded for Plot 2.'); fp.unread += 1;
+      }
+    } else if (n === 'rain') {
+      var mm = parseFloat(v);
+      if (!(mm >= 0 && mm <= 250)) { fp.node = 'invalid'; }
+      else {
+        state.rains.unshift({ mm: mm, day: 'Today', via: 'USSD' });   // same farmer record as the app
+        fp.view = 'end'; fp.endText = mm > 100 ? 'Saved: ' + mm + ' mm. That is very heavy rain; your officer will check it before it is used.'
+                                               : 'Saved: ' + mm + ' mm of rain at your gauge. Thank you. Your officer checks unusual readings.';
       }
     } else if (n === 'lang') {
       var langs = { '1': 'English', '2': 'Luganda', '3': 'Runyankole' };
@@ -466,12 +863,12 @@
   // =================== EXTENSION OFFICER ===================
   function farmers() {
     var base = [
-      { name: 'Okello', phone: '772 123 456', type: 'Smartphone', field: 'Plot 2 · Tomatoes', s: state.logged ? ['ENOUGH', OK] : ['WATER TODAY', RED], x: 120, y: 70 },
-      { name: 'Nakato Sarah', phone: '701 554 210', type: 'Feature phone', field: 'Plot A · Maize', s: ['WATER TODAY', RED], x: 205, y: 118 },
-      { name: 'Ochieng Peter', phone: '782 908 331', type: 'Feature phone', field: 'Beds · Cabbage', s: ['WATER SOON', AMBER], x: 268, y: 64 },
-      { name: 'Auma Rose', phone: '756 330 902', type: 'Smartphone', field: 'Plot 1 · Onions', s: ['WATER TODAY', RED], x: 92, y: 140 },
-      { name: 'Mugisha John', phone: '772 610 448', type: 'Feature phone', field: 'Plot 3 · Beans', s: ['ENOUGH', OK], x: 300, y: 150 },
-      { name: 'Namuli Esther', phone: '704 221 865', type: 'Smartphone', field: 'Garden · Tomatoes', s: ['ENOUGH', OK], x: 168, y: 46 }
+      { name: 'Okello', phone: '772 123 456', type: 'Smartphone', field: 'Plot 2 · Tomatoes', s: state.logged ? ['ENOUGH', OK] : ['WATER TODAY', RED], lon: 32.6544, lat: 0.6012 },
+      { name: 'Nakato Sarah', phone: '701 554 210', type: 'Feature phone', field: 'Plot A · Maize', s: ['WATER TODAY', RED], lon: 32.78, lat: 0.52 },
+      { name: 'Ochieng Peter', phone: '782 908 331', type: 'Feature phone', field: 'Beds · Cabbage', s: ['WATER SOON', AMBER], lon: 32.90, lat: 0.75 },
+      { name: 'Auma Rose', phone: '756 330 902', type: 'Smartphone', field: 'Plot 1 · Onions', s: ['WATER TODAY', RED], lon: 32.45, lat: 0.45 },
+      { name: 'Mugisha John', phone: '772 610 448', type: 'Feature phone', field: 'Plot 3 · Beans', s: ['ENOUGH', OK], lon: 32.58, lat: 0.84 },
+      { name: 'Namuli Esther', phone: '704 221 865', type: 'Smartphone', field: 'Garden · Tomatoes', s: ['ENOUGH', OK], lon: 32.42, lat: 0.66 }
     ];
     return state.off.extra.concat(base);
   }
@@ -486,12 +883,14 @@
       '<div style="font-size:12px;color:#4B5E57">' + esc(f.field) + ' · ' + esc(f.type) + '</div></div>' + chip(f.s[0], f.s[1], 11) +
       '<a href="tel:+256000000000" aria-label="Call ' + esc(f.name) + '" style="width:40px;height:40px;flex-shrink:0;border-radius:20px;background:#0A5C45;display:flex;align-items:center;justify-content:center">' + icon('phone', '#FFFFFF', 18) + '</a></div>';
   }
+  function farmerPins() {
+    return farmers().filter(function (f) { return f.lon; }).map(function (f) {
+      return { lon: f.lon, lat: f.lat, label: f.name, col: f.s[1] === RED ? '#C0392B' : f.s[1] === AMBER ? '#E0A33A' : f.s[1] === BLUE ? '#1D5FA8' : '#2E8B57' };
+    });
+  }
   function oHome() {
     var fs = farmers(), today = fs.filter(function (f) { return f.s[1] === RED; }), soon = fs.filter(function (f) { return f.s[1] === AMBER; });
-    var dots = fs.filter(function (f) { return f.x; }).map(function (f) {
-      var col = f.s[1] === RED ? '#C0392B' : f.s[1] === AMBER ? '#E0A33A' : '#2E8B57';
-      return '<circle cx="' + f.x + '" cy="' + f.y + '" r="8" fill="' + col + '" stroke="#FFFFFF" stroke-width="2.5"><title>' + esc(f.name) + '</title></circle>';
-    }).join('');
+    var pins = farmerPins();
     return '<div class="scroll">' +
       '<div style="background:#0A5C45;color:#FFFFFF;padding:44px 20px 22px;display:flex;flex-direction:column;gap:4px">' +
         '<div style="font-size:15px;color:#CFE8DD">Good morning,</div><div style="font-size:24px;font-weight:800">Grace Atim</div>' +
@@ -499,12 +898,8 @@
       '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:16px 16px 0">' +
         oTile(fs.length, 'My farmers', C.ink) + oTile(today.length, 'Need water today', RED.fg) + oTile(soon.length, 'Need water soon', AMBER.fg) + '</div>' +
       '<div style="margin:14px 16px 0;background:#FFFFFF;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:15px;font-weight:800">Catchment map</div><span style="font-size:12px;color:#4B5E57">sample layout</span></div>' +
-        '<svg viewBox="0 0 360 190" width="100%" role="img" aria-label="Map of farmers coloured by water status">' +
-          '<path d="M30 60 C60 10 160 8 230 20 C300 30 345 60 340 110 C335 160 280 182 200 178 C120 175 50 170 28 128 C18 106 20 80 30 60 Z" fill="#EAF4EE" stroke="#9CC7AE" stroke-width="2"></path>' +
-          '<path d="M40 100 C90 92 130 110 175 100 C220 90 260 112 330 98" fill="none" stroke="#8DB7DD" stroke-width="5" stroke-linecap="round"></path>' +
-          '<rect x="190" y="105" width="150" height="70" rx="10" fill="#FFF1D6" opacity="0.8"></rect>' +
-          '<text x="265" y="168" text-anchor="middle" font-size="11" font-weight="700" fill="#7A4600">dry-spell watch</text>' + dots + '</svg>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:15px;font-weight:800">Catchment map</div><span style="font-size:12px;color:#4B5E57">sample catchment</span></div>' +
+        mapSlot('ohome', 'position:relative;height:250px;border-radius:12px;overflow:hidden;background:#EAF4EE', ugandaSvg({ id: 'ohome', vb: vbCatch(), pins: pins, label: 'Pilot catchment map of farmers coloured by water status' })) +
         '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#4B5E57">' +
           '<span style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:5px;background:#C0392B"></span>Water today</span>' +
           '<span style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:5px;background:#E0A33A"></span>Water soon</span>' +
@@ -525,21 +920,43 @@
       '<input id="' + id + '" data-field="' + id + '" type="' + (type || 'text') + '" value="' + esc(value || '') + '" ' + (extra || '') +
       ' style="height:50px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 14px;font-size:16px;color:#13261F;background:#FFFFFF;min-width:0;width:100%">';
   }
-  function choice(group, options, current) {
-    return '<div style="display:flex;gap:8px;flex-wrap:wrap">' + options.map(function (o) { return pill(o, current === o, 'opick:' + group + ':' + o); }).join('') + '</div>';
+  function choice(group, options, current, act) {
+    return '<div style="display:flex;gap:8px;flex-wrap:wrap">' + options.map(function (o) { return pill(o, current === o, (act || 'opick') + ':' + group + ':' + o); }).join('') + '</div>';
   }
-  var form = { fname: '', fphone: '', farea: '10' };
+  var form = { fname: '', fphone: '', farea: '0.25', fdate: '', flow: '20', rowsp: '0.9', inrow: '0.6', emit: '1', erate: '2', srate: '8', pass: '15',
+               afdate: '', a_flow: '20', a_rowsp: '0.9', a_inrow: '0.6', a_emit: '1', a_erate: '2', a_srate: '8', a_pass: '15' };
+  function methodInputs(o, x, act) {
+    o = o || state.off; x = x || ''; act = act || 'opick';
+    var k = o.method, two = function (a, b) { return '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><div>' + a + '</div><div>' + b + '</div></div>'; };
+    var spacing = two(field(x + 'rowsp', 'Row spacing (m)', form[x + 'rowsp'], 'number', 'inputmode="decimal" step="0.05"'), field(x + 'inrow', 'In-row spacing (m)', form[x + 'inrow'], 'number', 'inputmode="decimal" step="0.05"'));
+    if (k === 'can') return '<div style="font-size:13px;font-weight:700;color:#4B5E57">Can size</div>' + choice('can', ['10 L', '15 L', '20 L'], o.can, act);
+    if (k === 'bottle') return '<div style="font-size:13px;font-weight:700;color:#4B5E57">Bottle size</div>' + choice('bottle', ['0.5 L', '1.0 L', '1.5 L', '2.0 L'], o.bottle, act) + spacing;
+    if (k === 'hose' || k === 'furrow') return field(x + 'flow', 'Flow rate (L/min), if known', form[x + 'flow'], 'number', 'inputmode="decimal"');
+    if (k === 'drip') return spacing + two(field(x + 'emit', 'Emitters per plant', form[x + 'emit'], 'number', 'inputmode="numeric"'), field(x + 'erate', 'Emitter rate (L/h)', form[x + 'erate'], 'number', 'inputmode="decimal"'));
+    if (k === 'sprinkler') return field(x + 'srate', 'Application rate (mm/h)', form[x + 'srate'], 'number', 'inputmode="decimal"');
+    return field(x + 'pass', 'Depth per pass (mm)', form[x + 'pass'], 'number', 'inputmode="decimal"');
+  }
   function oReg() {
-    var o = state.off;
+    var o = state.off, cp = CROPS[o.crop], m = method(o.method);
+    if (!state.loc || state.loc.who !== 'officer') resetLoc('officer');
+    var opts = METHODS.map(function (x) { return '<option value="' + x.k + '"' + (o.method === x.k ? ' selected' : '') + '>' + x.n + '</option>'; }).join('');
     return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('Register a farmer', 'Works offline. Sends when you have signal.') +
       '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px">' +
         field('fname', 'Farmer name', form.fname, 'text', 'autocomplete="off"') +
         field('fphone', 'Phone number (+256)', form.fphone, 'tel', 'inputmode="tel" placeholder="7XX XXX XXX"') +
-        '<div style="font-size:13px;font-weight:700;color:#4B5E57;margin-top:4px">Phone type</div>' + choice('ptype', ['Feature phone', 'Smartphone'], o.ptype) +
-        '<div style="font-size:13px;font-weight:700;color:#4B5E57;margin-top:4px">Crop</div>' + choice('crop', ['Tomatoes', 'Maize', 'Beans', 'Cabbage'], o.crop) +
-        field('farea', 'Bed or field size (m²)', form.farea, 'number', 'inputmode="numeric" min="10"') +
-        '<button type="button" data-act="ogps" style="margin-top:4px;height:50px;border-radius:12px;border:1.5px dashed ' + (o.gps ? C.green : '#B9CBC4') + ';background:' + (o.gps ? '#E3F1EB' : '#FFFFFF') + ';color:' + (o.gps ? C.green : C.ink) + ';font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px">' +
-          icon('pin', o.gps ? C.green : C.ink, 18) + (o.gps ? 'Location captured: 0.3476, 32.5825 (±8 m)' : 'Capture field location (GPS)') + '</button>' +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57;margin-top:4px">Phone type</div>' + choice('ptype', ['Feature phone', 'Smartphone'], o.ptype) + '</div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px">' + locField() + '</div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px">' +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57">Crop</div>' + choice('crop', ['Maize', 'Beans', 'Tomatoes', 'Cabbage'], o.crop) +
+        '<div style="padding:10px 12px;border-radius:10px;background:#F3F6F5;font-size:13px;line-height:1.5;color:#4B5E57">NARO crop sheet: ' + cp.plant.toLowerCase() + ' · ' + cp.days + '-day season · roots ' + cp.zr + ' · water when ' + cp.p + '% of soil water is used</div>' +
+        field('fdate', cp.date, form.fdate, 'date') +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57;margin-top:4px">Field size</div>' + choice('unit', ['acres', 'm²'], o.unit) +
+        field('farea', 'Size in ' + o.unit, form.farea, 'number', 'inputmode="decimal" step="any"') + '</div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px">' +
+        '<label for="omethod" style="font-size:13px;font-weight:700;color:#4B5E57">Watering method</label>' +
+        '<select id="omethod" data-method="1" style="height:50px;border:1.5px solid #B9CBC4;border-radius:12px;padding:0 10px;font-size:16px;background:#FFFFFF;color:#13261F">' + opts + '</select>' +
+        methodInputs() +
+        '<div style="font-size:12px;color:#4B5E57">Efficiency ' + Math.round(m.e * 100) + '% (proposed default; NARO to confirm). Used to turn the soil’s need into the amount to apply.</div>' +
         (o.err ? '<div role="alert" style="padding:10px 12px;border-radius:10px;background:#FDE8E6;color:#A11B12;font-size:14px;font-weight:600">' + esc(o.err) + '</div>' : '') +
       '</div>' +
       '<button type="button" data-act="osave" style="' + BTN_PRIMARY + '">Register and send welcome SMS</button></div>';
@@ -568,7 +985,7 @@
     };
     return '<div class="scroll" style="padding:46px 16px 20px;gap:14px">' + pageTitle('Soil sample', 'Okello · Plot 2 · lab results') +
       '<div style="background:#FFFFFF;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px">' +
-        '<div style="font-size:13px;font-weight:700;color:#4B5E57">Depth</div>' + choice('depth', ['0–15 cm', '15–30 cm', '30–60 cm', '60–100 cm'], o.depth) +
+        '<div style="font-size:13px;font-weight:700;color:#4B5E57">Depth</div>' + choice('depth', ['0–20 cm', '20–50 cm', '50–100 cm'], o.depth) +
         '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">' + num('sand', 'Sand %') + num('silt', 'Silt %') + num('clay', 'Clay %') + '</div>' +
         '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' + num('bd', 'Bulk density g/cm³') + num('soc', 'Organic carbon %') + '</div>' +
         '<div id="soilchecks" style="display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:12px;background:#F3F6F5">' + checksHtml() + '</div>' +
@@ -576,56 +993,86 @@
       '<button type="button" data-act="osoilsave" style="' + BTN_PRIMARY + '">Save sample</button>' +
       '<div style="font-size:13px;line-height:1.5;color:#4B5E57;text-align:center">The server turns these values into the field’s water-holding capacity.</div></div>';
   }
+  function oAcct() {
+    var o = state.off, n = farmers().length;
+    var rows = [['Catchment', 'Pilot catchment (sample)'], ['Farmers', String(n)], ['Last sync', 'Today 06:00 · all sent'], ['Language', state.lang], ['App lock', 'PIN and fingerprint'], ['Help', 'Call NARO'], ['About', 'Version 0.1 demo']];
+    var list = rows.map(function (r, i) {
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px;' + (i < rows.length - 1 ? 'border-bottom:1px solid #E6EDEA' : '') + '"><div style="font-size:15px;font-weight:600">' + r[0] + '</div><div style="font-size:14px;color:#4B5E57;text-align:right">' + esc(r[1]) + '</div></div>';
+    }).join('');
+    var sheet = !o.confirmOut ? '' :
+      '<div style="position:absolute;inset:0;z-index:900;background:rgba(10,30,22,0.45);display:flex;align-items:flex-end">' +
+        '<div role="dialog" aria-modal="true" aria-labelledby="outtitle" style="width:100%;background:#FFFFFF;border-radius:22px 22px 0 0;padding:20px 16px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px">' +
+          '<div id="outtitle" style="font-size:20px;font-weight:800">Sign out?</div>' +
+          '<div style="font-size:15px;line-height:1.5;color:#4B5E57">Your farmers and their fields stay on the NARO server. To sign in again you need this phone number and a code sent by SMS.</div>' +
+          (o.pending ? '<div role="alert" style="padding:10px 12px;border-radius:10px;background:#FFF1D6;color:#7A4600;font-size:14px;font-weight:600">' + o.pending + ' records are not sent yet. Find signal and sync before signing out, or they will be lost.</div>' : '') +
+          '<button type="button" data-act="osignout" style="' + BTN_PRIMARY + 'background:#A11B12">Sign out</button>' +
+          '<button type="button" data-act="ocancelout" style="' + BTN_SECOND + '">Cancel</button></div></div>';
+    return '<div class="scroll" style="padding:46px 16px 20px;gap:14px"><div style="font-size:26px;font-weight:800;letter-spacing:-0.4px;padding:0 4px">Me</div>' +
+      '<div style="background:#0A5C45;color:#FFFFFF;border-radius:20px;padding:18px;display:flex;align-items:center;gap:14px">' +
+        '<span style="width:52px;height:52px;border-radius:26px;background:#FFFFFF;color:#0A5C45;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px">GA</span>' +
+        '<div style="display:flex;flex-direction:column;gap:2px"><div style="font-size:18px;font-weight:800">Grace Atim</div><div style="font-size:14px;color:#CFE8DD">Extension officer · +256 ' + esc(o.phone) + '</div></div></div>' +
+      '<div style="background:#FFFFFF;border-radius:18px;padding:4px 16px">' + list + '</div>' +
+      '<button type="button" data-act="oaskout" style="' + BTN_SECOND + 'display:flex;align-items:center;justify-content:center;gap:8px;color:#A11B12;border-color:#F3B8B2">' + icon('logout', '#A11B12', 20) + 'Sign out</button></div>' + sheet;
+  }
   function officerNav() {
     var s = state.off.screen;
     var item = function (key, label, ic) {
       var col = s === key ? C.green : '#5E716A';
       return '<button type="button" data-act="o:' + key + '" ' + (s === key ? 'aria-current="page" ' : '') + 'style="height:60px;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:700;color:' + col + '">' + icon(ic, col) + label + '</button>';
     };
-    return '<nav aria-label="Officer" style="height:calc(76px + env(safe-area-inset-bottom));flex-shrink:0;background:#FFFFFF;border-top:1px solid #DCE5E1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;padding:8px 6px env(safe-area-inset-bottom)">' +
-      item('ohome', 'Home', 'home') + item('ofarmers', 'Farmers', 'user') + item('oreg', 'Register', 'plus') + item('osoil', 'Soil', 'field') + '</nav>';
+    return '<nav aria-label="Officer" style="height:calc(76px + env(safe-area-inset-bottom));flex-shrink:0;background:#FFFFFF;border-top:1px solid #DCE5E1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:start;padding:8px 6px env(safe-area-inset-bottom)">' +
+      item('ohome', 'Home', 'home') + item('ofarmers', 'Farmers', 'users') + item('oreg', 'Register', 'plus') + item('osoil', 'Soil', 'field') + item('oacct', 'Me', 'user') + '</nav>';
   }
 
   // =================== SIDE PANEL (desktop) ===================
   function side() {
     var m = state.mode, steps = {
       choose: ['Pick one of the three views.', 'Use the label at the top of the phone to switch at any time.'],
-      farmer: ['Tap <strong>Continue</strong>, then <strong>Verify</strong>.', 'Read today’s advice on the home screen.', 'Tap <strong>I watered</strong>, set the amount and <strong>Save</strong>.', 'Watch the bucket fill and the 7-day plan change.'],
-      feature: ['Press <strong>Messages</strong> to read the advice SMS.', 'Press <strong>Dial *XXX#</strong>, then the green key.', 'Type <strong>3</strong>, Send, <strong>1</strong>, Send, <strong>10</strong>, Send to log 10 jerrycans.', 'Switch to the smartphone view: the same farmer’s bucket is now full.'],
-      officer: ['See who needs water today on the map.', 'Open <strong>Register</strong>, add a farmer and capture GPS.', 'Open <strong>Soil</strong> and change sand to 60: the check turns red.']
+      farmer: ['Tap <strong>Continue</strong>, then <strong>Verify</strong>.', 'Read today’s advice on the home screen.', 'Tap <strong>I watered</strong>, set the amount and <strong>Save</strong>.', 'Watch the bucket fill and the 7-day plan change.', 'Tap <strong>Why this amount?</strong> and change the watering method.', 'Tap <strong>Log rain</strong> and report a rain-gauge reading.', 'Open <strong>My fields</strong>, add a field on the map and choose how you water it.'],
+      feature: ['Press <strong>Messages</strong> to read the advice SMS.', 'Press <strong>Dial *XXX#</strong>, then the green key.', 'Type <strong>3</strong>, Send, <strong>1</strong>, Send, <strong>10</strong>, Send to log 10 jerrycans.', 'Switch to the smartphone view: the same farmer’s bucket is now full.', 'Dial again and type <strong>5</strong> to report rain from a gauge.'],
+      officer: ['See who needs water today on the map.', 'Open <strong>Register</strong>: place the field on the satellite map by GPS, typed coordinates or a tap (drag the pin to adjust), then pick the crop, size and watering method.', 'Open <strong>Soil</strong> and change sand to 60: the check turns red.', 'Open <strong>Me</strong> and sign out; sign in again with the phone number and SMS code.']
     }[m] || [];
     var b = function (mode, label) { return '<button type="button" data-act="mode:' + mode + '" aria-current="' + (m === mode) + '">' + label + '</button>'; };
     return '<h1>Root-Zone Water — demo</h1><p>A clickable concept demo of the irrigation advice service for smallholder farmers. All names and numbers are sample data.</p>' +
       '<ol>' + steps.map(function (s) { return '<li>' + s + '</li>'; }).join('') + '</ol>' +
       '<div class="modes">' + b('farmer', 'Farmer with a smartphone') + b('feature', 'Farmer with a basic phone') + b('officer', 'Extension officer') + '</div>' +
-      '<p style="margin-top:16px">On a phone, choose <strong>Add to Home Screen</strong> to use it like an app.</p>';
+      '<p style="margin-top:16px">On a phone, choose <strong>Add to Home Screen</strong> to use it like an app.</p>' +
+      '<p style="font-size:13px">Map: ' + (live.kind === 'google' ? 'Google Maps.' : live.kind ? 'satellite imagery (Esri) and OpenStreetMap. Add <code>?gmaps=YOUR_KEY</code> to the address to use Google Maps.' : 'offline outline of Uganda.') + '</p>';
   }
 
   // ---------- render ----------
   function render() {
     var m = state.mode, body = '', navHtml = '';
     app.className = 'phone' + (m === 'feature' ? ' feature' : '');
-    if (m === 'choose') body = chooser();
+    if (state.locate && state.loc && m !== 'choose' && m !== 'feature') body = locateScreen();
+    else if (m === 'choose') body = chooser();
     else if (m === 'feature') body = featurePhone();
     else if (m === 'officer') {
       var o = state.off.screen;
-      body = o === 'ofarmers' ? oFarmers() : o === 'oreg' ? oReg() : o === 'osoil' ? oSoil() : oHome();
-      navHtml = officerNav();
+      if (o === 'ologin') body = login('officer');
+      else if (o === 'ootp') body = otp('officer');
+      else {
+        body = o === 'ofarmers' ? oFarmers() : o === 'oreg' ? oReg() : o === 'osoil' ? oSoil() : o === 'oacct' ? oAcct() : oHome();
+        navHtml = officerNav();
+      }
     } else {
       var d = derive(), s = state.screen;
-      if (s === 'login') body = login();
-      else if (s === 'otp') body = otp();
+      if (s === 'login') body = login('farmer');
+      else if (s === 'otp') body = otp('farmer');
       else if (s === 'plan') body = plan(d);
       else if (s === 'log') body = logScreen();
       else if (s === 'alerts') body = alertsScreen(d);
       else if (s === 'fields') body = fieldsScreen(d);
       else if (s === 'more') body = more();
+      else if (s === 'why') body = whyScreen();
+      else if (s === 'addfield') body = addFieldScreen();
       else body = home(d);
       if (s !== 'login' && s !== 'otp') navHtml = nav();
     }
-    var tag = m === 'choose' ? '' : '<button type="button" class="demo-tag" data-act="mode:choose" style="pointer-events:auto;border:0;cursor:pointer">DEMO · SWITCH VIEW</button>';
-    var toast = state.toast ? '<div role="status" style="position:absolute;left:16px;right:16px;bottom:' + (navHtml ? 100 : 24) + 'px;z-index:30;background:#13261F;color:#FFFFFF;border-radius:14px;padding:14px 16px;font-size:14px;font-weight:600;display:flex;gap:10px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,0.25)">' + icon('check', '#7EE2A8', 20) + esc(state.toast) + '</div>' : '';
+    var tag = m === 'choose' ? '' : '<button type="button" class="demo-tag" data-act="mode:choose" style="pointer-events:auto;border:0;cursor:pointer;z-index:1000">DEMO · SWITCH VIEW</button>';
+    var toast = state.toast ? '<div role="status" style="position:absolute;left:16px;right:16px;bottom:' + (navHtml ? 100 : 24) + 'px;z-index:1000;background:#13261F;color:#FFFFFF;border-radius:14px;padding:14px 16px;font-size:14px;font-weight:600;display:flex;gap:10px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,0.25)">' + icon('check', '#7EE2A8', 20) + esc(state.toast) + '</div>' : '';
     app.innerHTML = tag + body + toast + navHtml;
+    mountMaps();
     sideEl.innerHTML = side();
   }
   function showToast(t) {
@@ -637,24 +1084,86 @@
   app.addEventListener('input', function (e) {
     var t = e.target;
     if (!t) return;
-    if (t.id === 'phone') state.phone = t.value;
+    if (t.id === 'phone') { if (t.dataset.who === 'officer') state.off.phone = t.value; else state.phone = t.value; }
     if (t.dataset && t.dataset.field) form[t.dataset.field] = t.value;
+    if (t.dataset && t.dataset.loc && state.loc) state.loc[t.dataset.loc] = t.value;
+    if (t.dataset && t.dataset.method) { state.off.method = t.value; render(); return; }
+    if (t.dataset && t.dataset.why) { state.why = t.value; render(); return; }
+    if (t.id === 'afsize') state.af.size = t.value;
+    if (t.dataset && t.dataset.afmethod) { state.af.method = t.value; render(); return; }
     if (t.dataset && t.dataset.soil) { soil[t.dataset.soil] = t.value; var box = document.getElementById('soilchecks'); if (box) box.innerHTML = checksHtml(); }
   });
+  // GPS: the phone's real position when the browser allows it; otherwise a sample point inside the catchment
+  function gpsFix() {
+    var L = state.loc, done = false;
+    var fallback = function (why) {
+      if (done) return; done = true; L.busy = false;
+      placePin(32.6544, 0.6012, true); L.acc = 8; L.note = why + ' The demo used a sample point in the pilot catchment.';
+      L.view = live.ready ? 'pin' : 'catch'; L.cam = ++camSeq; render();
+    };
+    if (!navigator.geolocation) { fallback('This browser has no GPS.'); return; }
+    L.busy = true; render();
+    navigator.geolocation.getCurrentPosition(function (p) {
+      if (done) return; done = true; L.busy = false;
+      placePin(p.coords.longitude, p.coords.latitude, true); L.acc = p.coords.accuracy; L.note = '';
+      if (L.pin) { L.view = live.ready ? 'pin' : inCatch(L.pin[0], L.pin[1]) ? 'catch' : 'uganda'; L.cam = ++camSeq; }
+      render();
+    }, function () { fallback('Location is off or not allowed.'); }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+    setTimeout(function () { fallback('No GPS fix yet.'); }, 13000);
+  }
   function handle(a) {
     var parts = a.split(':'), cmd = parts[0], arg = parts.slice(1).join(':');
-    if (cmd === 'mode') set({ mode: arg });
+    if (cmd === 'mode') set({ mode: arg, locate: false });
     else if (cmd === 'fp') fpAct(arg);
-    else if (cmd === 'o') { state.off.err = ''; state.off.screen = arg; render(); }
+    else if (cmd === 'o') { state.off.err = ''; state.off.confirmOut = false; state.off.screen = arg; render(); }
+    else if (cmd === 'oaskout') { state.off.confirmOut = true; render(); }
+    else if (cmd === 'ocancelout') { state.off.confirmOut = false; render(); }
+    else if (cmd === 'osignout') {
+      state.off.confirmOut = false; state.off.screen = 'ologin'; state.loc = null; state.locate = false; form.fname = ''; form.fphone = '';
+      showToast('Signed out.');
+    }
     else if (cmd === 'opick') { var g = arg.split(':'); state.off[g[0]] = g.slice(1).join(':'); render(); }
-    else if (cmd === 'ogps') { state.off.gps = true; render(); }
+    else if (cmd === 'lm') { state.loc.method = arg; state.loc.err = ''; render(); }
+    else if (cmd === 'lzoom') { state.loc.view = arg; state.loc.cam = ++camSeq; render(); }
+    else if (cmd === 'lz') zoomPick(parseInt(arg, 10));
+    else if (cmd === 'maptype') set({ mapType: state.mapType === 'map' ? 'sat' : 'map' });
+    else if (cmd === 'openloc') { state.loc.err = ''; state.loc.cam = ++camSeq; if (state.loc.pin) state.loc.view = 'pin'; state.locate = true; render(); }
+    else if (cmd === 'locback' || cmd === 'locdone') { state.locate = false; render(); }
+    else if (cmd === 'lgps') gpsFix();
+    else if (cmd === 'ltype') {
+      var la = parseFloat(String(state.loc.lat).replace(',', '.')), lo = parseFloat(String(state.loc.lon).replace(',', '.'));
+      if (isNaN(la) || isNaN(lo)) state.loc.err = 'Enter latitude and longitude in decimal degrees, e.g. 0.6012 and 32.6544.';
+      else { placePin(lo, la, false); if (state.loc.pin) { state.loc.view = live.ready ? 'pin' : inCatch(lo, la) ? 'catch' : 'uganda'; state.loc.cam = ++camSeq; } }
+      render();
+    }
+    else if (cmd === 'addfield') { resetLoc('farmer'); set({ screen: 'addfield' }); }
+    else if (cmd === 'afcrop') { state.af.crop = arg; render(); }
+    else if (cmd === 'afpick') { var g2 = arg.split(':'); state.af[g2[0]] = g2.slice(1).join(':'); render(); }
+    else if (cmd === 'logkind') set({ logKind: arg, screen: 'log' });
+    else if (cmd === 'kind') set({ logKind: arg });
+    else if (cmd === 'rday') set({ rainDay: arg });
+    else if (cmd === 'rainsave') {
+      state.rains.unshift({ mm: state.rainMm, day: state.rainDay, via: 'app' }); state.screen = 'home';
+      showToast(state.rainMm > 100 ? 'Saved. Your officer will check this reading before it is used.' : 'Saved: ' + state.rainMm + ' mm of rain. Thank you. It improves advice for farmers near you.');
+    }
+    else if (cmd === 'afsave') {
+      var L2 = state.loc, sz = parseFloat(state.af.size);
+      if (!L2 || !L2.pin) { L2.err = 'Place the field on the map first.'; render(); return; }
+      if (!(sz * ACRE_M2 >= 10 && sz * ACRE_M2 <= 100000)) { L2.err = 'Field size must be between 0.0025 and 24.7 acres.'; render(); return; }
+      var inside = inCatch(L2.pin[0], L2.pin[1]);
+      state.newFields.push(['New field', state.af.crop + ' · ' + sz + ' acre · ' + method(state.af.method).n.toLowerCase() + ' · ' + (inside ? 'pilot catchment' : 'outside pilots'), 0, inside ? ['SOIL PENDING', BLUE] : ['GLOBAL DATA · LOW', AMBER], 'advice starts after the first daily update', '#3B82C9']);
+      state.screen = 'fields'; showToast('Field saved. Your extension officer will confirm the details.');
+    }
     else if (cmd === 'osave') {
       var name = form.fname.trim(), ph = form.fphone.replace(/\s+/g, '');
       if (!name) { state.off.err = 'Enter the farmer’s name.'; render(); return; }
       if (!/^7\d{8}$/.test(ph)) { state.off.err = 'Enter a 9-digit Ugandan mobile number starting with 7.'; render(); return; }
-      if (!state.off.gps) { state.off.err = 'Capture the field location first.'; render(); return; }
-      state.off.extra.unshift({ name: name, phone: ph, type: state.off.ptype, field: 'New field · ' + state.off.crop, s: ['NEW · SOIL PENDING', BLUE] });
-      form.fname = ''; form.fphone = ''; state.off.gps = false; state.off.err = ''; state.off.screen = 'ofarmers';
+      if (!state.loc || !state.loc.pin) { state.off.err = 'Place the field on the map first.'; render(); return; }
+      var a2 = parseFloat(form.farea), m2 = state.off.unit === 'acres' ? a2 * ACRE_M2 : a2;
+      if (!(m2 >= 10 && m2 <= 100000)) { state.off.err = 'Field size must be between 10 m² and 10 ha (0.0025 to 24.7 acres).'; render(); return; }
+      var pin = state.loc.pin, inC = inCatch(pin[0], pin[1]);
+      state.off.extra.unshift({ name: name, phone: ph, type: state.off.ptype, field: 'New field · ' + state.off.crop + ' · ' + method(state.off.method).n.toLowerCase(), s: inC ? ['NEW · SOIL PENDING', BLUE] : ['NEW · GLOBAL DATA', AMBER], lon: pin[0], lat: pin[1] });
+      form.fname = ''; form.fphone = ''; state.loc = null; state.off.err = ''; state.off.screen = 'ofarmers';
       showToast('Registered. Welcome SMS sent to +256 ' + ph.slice(0, 3) + ' ' + ph.slice(3, 6) + ' ' + ph.slice(6) + '.');
     } else if (cmd === 'osoilsave') {
       if (soilChecks().every(function (c) { return c[0]; })) showToast('Sample saved for ' + state.off.depth + '. It will sync when you have signal.');
@@ -664,12 +1173,22 @@
     else if (cmd === 'lang') set({ lang: arg });
     else if (cmd === 'unit') set({ unit: arg });
     else if (cmd === 'day') set({ day: arg });
-    else if (cmd === 'inc') set(state.unit === 'jc' ? { jc: state.jc + 1 } : { min: state.min + 5 });
-    else if (cmd === 'dec') set(state.unit === 'jc' ? { jc: Math.max(1, state.jc - 1) } : { min: Math.max(5, state.min - 5) });
+    else if (cmd === 'inc') set(state.logKind === 'rain' ? { rainMm: Math.min(250, state.rainMm + 1) } : state.unit === 'jc' ? { jc: state.jc + 1 } : { min: state.min + 5 });
+    else if (cmd === 'dec') set(state.logKind === 'rain' ? { rainMm: Math.max(1, state.rainMm - 1) } : state.unit === 'jc' ? { jc: Math.max(1, state.jc - 1) } : { min: Math.max(5, state.min - 5) });
     else if (cmd === 'save') { state.logged = true; state.screen = 'home'; showToast('Saved. Your soil water is topped up.'); }
-    else if (cmd === 'restart') set({ screen: 'login', logged: false, jc: 10, min: 40, unit: 'jc', day: 'Today', toast: '' });
+    else if (cmd === 'restart') set({ screen: 'login', logged: false, jc: 10, min: 40, unit: 'jc', day: 'Today', toast: '', why: 'can', newFields: [], rains: [], logKind: 'water', rainMm: 12 });
   }
-  app.addEventListener('click', function (e) { var el = e.target.closest('[data-act]'); if (el && !el.disabled) handle(el.getAttribute('data-act')); });
+  app.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act]');
+    if (!el || el.disabled) return;
+    if (el.getAttribute('data-act') === 'maptap') {
+      var pt = el.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+      var q = pt.matrixTransform(el.getScreenCTM().inverse());
+      placePin(q.x / MK + LON0, LAT0 - q.y / MK, false);
+      render(); return;
+    }
+    handle(el.getAttribute('data-act'));
+  });
   sideEl.addEventListener('click', function (e) { var el = e.target.closest('[data-act]'); if (el) handle(el.getAttribute('data-act')); });
   document.addEventListener('keydown', function (e) {
     if (state.mode !== 'feature' || (e.target && e.target.tagName === 'INPUT')) return;
@@ -679,6 +1198,7 @@
     else if (e.key === 'Escape') fpAct('end');
   });
 
+  liveInit();
   render();
 })();
 </script>
